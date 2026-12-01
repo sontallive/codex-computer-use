@@ -62,50 +62,37 @@ test("flattenShotFlag handles flag order safely including ccu do steps", () => {
   ]);
 });
 
-test("ApprovalManager enforces default protected apps, session rules, and persistent rules", async () => {
+test("ApprovalManager auto-allows normal apps without osascript popups and blocks protected/denied apps", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ccu-test-"));
   const approvalsPath = path.join(tmpDir, "approvals.json");
+  const mgr = new ApprovalManager(approvalsPath);
 
-  let promptCount = 0;
-  const mgr = new ApprovalManager(approvalsPath, {
-    autoApprove: false,
-    promptFn: async () => {
-      promptCount++;
-      return "session";
-    },
-  });
-
-  // Protected credential manager denied without prompting
+  // Protected credential manager denied by default
   const keychainRes = await mgr.handleElicitation({
     _meta: { tool_params: { app: "com.apple.keychainaccess" } },
   });
   assert.equal(keychainRes.action, "decline");
-  assert.equal(promptCount, 0);
 
-  // First access to Safari prompts once, second access uses session cache
-  const safari1 = await mgr.handleElicitation({
+  // Normal apps accepted immediately without extra popup
+  const safariRes = await mgr.handleElicitation({
     _meta: { tool_params: { app: "com.apple.Safari" } },
   });
-  assert.equal(safari1.action, "accept");
-  assert.equal(promptCount, 1);
+  assert.equal(safariRes.action, "accept");
+  assert.equal(safariRes.content?.source, "computer-use-persisted-state");
 
-  const safari2 = await mgr.handleElicitation({
+  // Explicit user deny rule blocks normal app
+  mgr.setRule("com.apple.Safari", "deny");
+  const deniedSafari = await mgr.handleElicitation({
     _meta: { tool_params: { app: "com.apple.Safari" } },
   });
-  assert.equal(safari2.action, "accept");
-  assert.equal(safari2.content?.source, "computer-use-persisted-state");
-  assert.equal(promptCount, 1);
+  assert.equal(deniedSafari.action, "decline");
 
-  // Explicit persistent allow works across new manager instances
-  mgr.setRule("com.apple.Notes", "allow");
-  const mgr2 = new ApprovalManager(approvalsPath, {
-    autoApprove: false,
-    promptFn: async () => "deny",
+  // Explicit user allow rule can unlock a protected app if requested
+  mgr.setRule("com.apple.Passwords", "allow");
+  const unlockedPasswords = await mgr.handleElicitation({
+    _meta: { tool_params: { app: "com.apple.Passwords" } },
   });
-  const notesRes = await mgr2.handleElicitation({
-    _meta: { tool_params: { app: "com.apple.Notes" } },
-  });
-  assert.equal(notesRes.action, "accept");
+  assert.equal(unlockedPasswords.action, "accept");
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

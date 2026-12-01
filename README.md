@@ -7,7 +7,7 @@
 - **极简接入，一条命令装完**：零第三方 npm 依赖（`dependencies: {}`），全局安装一个 npm 包（`npm i -g codex-computer-use`），同时自动装好 `ccu` 命令并把内置的 `SKILL.md` 挂载到本地各主流 Agent（`~/.agents/skills`、`~/.claude/skills`、`~/.codex/skills`），零常驻 MCP Schema 上下文负担。
 - **应用窗口级无障碍差分与独立截图**：直接复用 Codex App 原生 `SkyComputerUseService`，支持后台唤醒目标应用、增量返回 AX 无障碍树 Diff（大幅省 Token）、独立截取目标应用窗口（不受多显示器坐标漂移干扰）、`text/md/html` 富粘贴并自动恢复原剪贴板。
 - **无感后台热会话**：首次执行 `ccu` 命令自动按需唤醒本地轻量会话（单次操作仅 **~145ms**，跨命令保留 AX Diff 上下文），空闲 20 秒自动收起顶部 HUD 状态条，空闲 5 分钟自动退出不留僵尸进程。
-- **原生安全闭环**：首次操控未授权应用时自动弹出 macOS 原生确认弹窗（`拒绝 / 本次允许 / 始终允许`），默认保护钥匙串与密码管理器等高敏应用。
+- **零冗余二次弹窗 + 高敏保护**：直接复用宿主 Agent 自身的工具调用确认机制，不再用 `osascript` 二次弹窗打断流程；底层默认拦截钥匙串与密码管理器（1Password / Bitwarden / 系统密码等），并支持 `ccu deny <bundleId>` 自定义黑名单。
 
 ## 前置条件
 

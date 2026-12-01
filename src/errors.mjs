@@ -103,7 +103,7 @@ export function formatSkyError(rawError) {
     }
   }
   if (text.includes("not approved to use")) {
-    return `${text}\nHint: Approve the macOS confirmation prompt, or pre-authorize the app with \`ccu allow <bundleId>\`.`;
+    return `${text}\nHint: This app is blocked by Computer Use policy (e.g. protected credential manager or \`ccu deny\` rule). Run \`ccu allow <bundleId>\` only if you intend to unlock it.`;
   }
   return text;
 }

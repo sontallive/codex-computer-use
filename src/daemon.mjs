@@ -164,9 +164,6 @@ async function dispatchBridgeMethod(bridge, method, params) {
     case "reset":
       return bridge.reset();
     case "syncApproval":
-      if (params.decision === "deny" && params.bundleId) {
-        bridge.approvals.sessionAllowed.delete(params.bundleId);
-      }
       return { ok: true };
     default:
       throw new Error(`Unknown daemon method: ${method}`);

@@ -32,7 +32,7 @@ codex-computer-use/
 │   ├── cli.mjs                   # 简洁语义化命令（doctor / apps / state / click / set / type / paste / key / scroll / drag / select / action / stop / allow）
 │   ├── daemon.mjs                # 对用户完全透明的按需后台热会话（保持 ~145ms 响应 + AX 增量差分树 + 20s 空闲自动收起 HUD + 5min 空闲自退出）
 │   ├── sky-bridge.mjs            # 官方签名 node_repl + @oai/sky 进程桥接、容器内安全导出 PNG 截图、尺寸解析
-│   ├── approval.mjs              # 应用访问授权管理（会话/持久白名单 + macOS 原生系统弹窗确认）
+│   ├── approval.mjs              # 零冗余 Elicitation 应答与安全风控（复用宿主确认，默认拦截密码管理器 + 支持 deny/allow 名单）
 │   ├── discovery.mjs             # 零配置自动寻址 ChatGPT.app 与 Codex Computer Use.app
 │   ├── keymap.mjs                # 快捷键容错归一化（兼容 cmd+c / opt / enter -> xdotool keysym）
 │   └── errors.mjs                # -10000 ~ -10020 全量底层错误码可读化与修复指引
@@ -45,4 +45,4 @@ codex-computer-use/
 
 1. **透明热会话（无感解决冷启动与状态丢失）**：用户和 Agent 只管敲普通的 `ccu` 命令；底层首次调用时自动在后台拉起轻量 Unix Socket 会话进程，既让后续命令保持 **~145ms** 极速响应，又完整保留了跨命令的 **AX 无障碍树增量 Diff**，且空闲 20 秒自动发送 `turn_ended` 收起顶部 HUD 状态条、空闲 5 分钟自动退出不留僵尸进程。
 2. **100% 覆盖 `@oai/sky` 原生能力**：应用发现、AX 树差分观测、窗口级独立截图导出、元素编号/坐标点击（含右键/双击/长按/修饰键）、控件值直写、`text/md/html` 富粘贴（自动恢复原剪贴板）、组合快捷键、四向滚动、拖拽、前后缀消歧文本选区、AX 次级动作全部原生支持。
-3. **原生安全弹窗闭环**：首次操控未授权应用时自动弹出 macOS 原生系统对话框（`拒绝 / 本次允许 / 始终允许`），并默认拦截钥匙串等高敏应用，兼顾安全与顺滑体验。
+3. **零双重确认打断 + 默认高敏风控**：由于外部 Agent 宿主在执行命令层已有权限确认，桥接层自动应答常规应用的 `elicitation/create`（彻底去除 `osascript` 二次弹窗阻塞），同时默认拦截钥匙串与主流密码管理器并保留 `ccu deny` 策略控制。

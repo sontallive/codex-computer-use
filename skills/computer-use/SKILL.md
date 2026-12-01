@@ -10,7 +10,7 @@ Operate local macOS apps through `ccu` (powered by ChatGPT / Codex Desktop's nat
 ## Critical Execution Rules
 
 1. **Always bypass the command sandbox on the VERY FIRST call**: `ccu` communicates with macOS `SkyComputerUseService` over host Unix sockets outside workspace sandboxes. Always pass `BypassSandbox: true` (Antigravity / `agy`), `dangerouslyDisableSandbox: true` (Claude Code), or escalated permissions on **every** `ccu` command—never run a sandboxed attempt first.
-2. **Use maximum synchronous wait time** (e.g. `WaitMsBeforeAsync: 10000`, never tiny 1–5s timeouts): Sky automatically waits ~1–5s for UI loading to settle, and first-time access to a new app may prompt a native macOS approval dialog.
+2. **Use maximum synchronous wait time** (e.g. `WaitMsBeforeAsync: 10000`, never tiny 1–3s timeouts): Sky automatically waits ~1–5s after actions for UI loading indicators to settle.
 3. **Minimize shell turns with `ccu do`**: Every extra command adds an LLM turn and user approval prompt. Batch all deterministic actions into **one** `ccu do <app> ...` call, and pass `--stop` on the final GUI call to dismiss the HUD banner in the same command.
 4. **Never use `osascript` / AppleScript / JXA / CGEvent** unless the user explicitly asks for them.
 
