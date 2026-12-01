@@ -1,0 +1,36 @@
+{
+  "name": "codex-computer-use",
+  "version": "0.1.0",
+  "description": "Lightweight macOS Computer Use CLI and Agent Skill powered by Codex / ChatGPT Desktop's native Sky runtime",
+  "license": "MIT",
+  "type": "module",
+  "os": [
+    "darwin"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "ccu": "./bin/ccu.mjs",
+    "codex-computer-use": "./bin/ccu.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "skills/",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "computer-use",
+    "macos",
+    "codex",
+    "agent-skills",
+    "accessibility",
+    "automation",
+    "ai-agent"
+  ],
+  "dependencies": {}
+}
