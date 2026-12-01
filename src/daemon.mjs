@@ -1,24 +1,26 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
+import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { assertRuntimeReady, discoverRuntime } from "./discovery.mjs";
+import { SandboxRestrictionError, isRecoverableBridgeStartupError } from "./errors.mjs";
 import { SkyBridge } from "./sky-bridge.mjs";
 
-const TURN_IDLE_MS = Number(process.env.CCU_TURN_IDLE_MS || 20_000);
+const TURN_IDLE_MS = Number(process.env.CCU_TURN_IDLE_MS || 10_000);
 const DAEMON_IDLE_MS = Number(process.env.CCU_DAEMON_IDLE_MS || 300_000);
 
 /**
- * Runs the background session worker that keeps `node_repl` warm (~145ms calls),
- * preserves AX Tree Diffing across CLI invocations, auto-dismisses the HUD after 20s idle,
- * and self-terminates after 5 minutes of inactivity.
+ * Runs the background session worker that keeps `node_repl` warm,
+ * preserves AX Tree Diffing across CLI invocations, auto-dismisses the HUD after 10s idle,
+ * and self-terminates after 5 minutes of inactivity (or immediately if startup fails).
  */
 export async function runDaemonServer() {
   const runtime = discoverRuntime();
   fs.mkdirSync(runtime.stateDir, { recursive: true, mode: 0o700 });
 
-  // Clean up stale socket if no live server is listening
+  // Clean up stale socket only if no live server is listening (never delete on EPERM/EACCES)
   if (fs.existsSync(runtime.socketPath)) {
     const alive = await tryConnectSocket(runtime.socketPath, 300);
     if (alive) {
@@ -32,11 +34,13 @@ export async function runDaemonServer() {
   let turnTimer = null;
   let shutdownTimer = null;
   let activeRequests = 0;
+  let hasHealthySkyCall = false;
+  let shuttingDown = false;
 
   const scheduleTimers = () => {
     if (turnTimer) clearTimeout(turnTimer);
     if (shutdownTimer) clearTimeout(shutdownTimer);
-    if (activeRequests > 0) return;
+    if (activeRequests > 0 || shuttingDown) return;
 
     turnTimer = setTimeout(() => {
       bridge.turnEnded().catch(() => {});
@@ -65,6 +69,7 @@ export async function runDaemonServer() {
         return;
       }
 
+      let fatalStartupFailure = false;
       try {
         if (req.method === "shutdown") {
           socket.write(JSON.stringify({ ok: true, result: { stopped: true } }) + "\n");
@@ -73,19 +78,31 @@ export async function runDaemonServer() {
           return;
         }
         const result = await dispatchBridgeMethod(bridge, req.method, req.params || {});
+        if (req.method !== "ping" && req.method !== "syncApproval") {
+          hasHealthySkyCall = true;
+        }
         socket.write(JSON.stringify({ ok: true, result }) + "\n");
       } catch (err) {
-        socket.write(
-          JSON.stringify({ ok: false, error: err?.message || String(err) }) + "\n",
-        );
+        const errMsg = err?.message || String(err);
+        if (!hasHealthySkyCall && isRecoverableBridgeStartupError(errMsg)) {
+          // Never stay resident on `daemon.sock` if this daemon was spawned in a restricted context
+          fatalStartupFailure = true;
+        }
+        socket.write(JSON.stringify({ ok: false, error: errMsg }) + "\n");
       } finally {
         activeRequests = Math.max(0, activeRequests - 1);
-        scheduleTimers();
+        if (fatalStartupFailure) {
+          await shutdown();
+        } else {
+          scheduleTimers();
+        }
       }
     });
   });
 
   async function shutdown() {
+    if (shuttingDown) return;
+    shuttingDown = true;
     if (turnTimer) clearTimeout(turnTimer);
     if (shutdownTimer) clearTimeout(shutdownTimer);
     server.close();
@@ -120,6 +137,8 @@ async function dispatchBridgeMethod(bridge, method, params) {
       return bridge.doctor();
     case "listApps":
       return bridge.listApps();
+    case "batch":
+      return bridge.batch(params);
     case "getState":
       return bridge.getState(params);
     case "click":
@@ -156,16 +175,35 @@ async function dispatchBridgeMethod(bridge, method, params) {
 
 export async function callDaemon(method, params = {}, options = {}) {
   const runtime = options.runtime || discoverRuntime();
+  try {
+    return await callDaemonOnce(runtime, method, params, options);
+  } catch (err) {
+    if (
+      options.spawnIfMissing !== false &&
+      !options._retried &&
+      !(err instanceof SandboxRestrictionError) &&
+      isRecoverableBridgeStartupError(err)
+    ) {
+      // Auto-heal stale/poisoned daemon once transparently
+      await killExistingDaemonBestEffort(runtime);
+      return callDaemonOnce(runtime, method, params, { ...options, _retried: true });
+    }
+    throw err;
+  }
+}
+
+async function callDaemonOnce(runtime, method, params, options) {
   let socket = await tryConnectSocket(runtime.socketPath, 400);
 
   if (!socket) {
     if (options.spawnIfMissing === false) {
       return null;
     }
+    await assertUnixSocketIpcAllowed(runtime.stateDir);
     await spawnBackgroundDaemon(runtime);
     const deadline = Date.now() + 6000;
     while (!socket && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 80));
+      await new Promise((r) => setTimeout(r, 60));
       socket = await tryConnectSocket(runtime.socketPath, 400);
     }
     if (!socket) {
@@ -207,6 +245,68 @@ export async function callDaemon(method, params = {}, options = {}) {
   });
 }
 
+async function killExistingDaemonBestEffort(runtime) {
+  try {
+    const socket = await tryConnectSocket(runtime.socketPath, 250);
+    if (socket) {
+      socket.write(JSON.stringify({ method: "shutdown", params: {} }) + "\n");
+      socket.end();
+      await new Promise((r) => setTimeout(r, 120));
+    }
+  } catch {}
+  try {
+    fs.rmSync(runtime.socketPath, { force: true });
+  } catch {}
+}
+
+/**
+ * Verifies in ~1ms that the current process is not inside a Seatbelt sandbox blocking
+ * `~/.codex-computer-use` writes or `AF_UNIX` socket connections, BEFORE spawning a daemon
+ * that would inherit the sandbox and poison `daemon.sock`.
+ */
+export async function assertUnixSocketIpcAllowed(stateDir) {
+  try {
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  } catch (err) {
+    if (err?.code === "EPERM" || err?.code === "EACCES" || err?.code === "EROFS") {
+      throw new SandboxRestrictionError(`${err.code} creating state dir`);
+    }
+    throw err;
+  }
+
+  const probeSock = path.join(stateDir, `probe-${process.pid}-${Date.now()}.sock`);
+  const server = net.createServer((c) => c.end());
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(probeSock, resolve);
+    });
+    await new Promise((resolve, reject) => {
+      const client = net.createConnection(probeSock);
+      client.once("connect", () => {
+        client.destroy();
+        resolve();
+      });
+      client.once("error", (err) => {
+        client.destroy();
+        reject(err);
+      });
+    });
+  } catch (err) {
+    if (err?.code === "EPERM" || err?.code === "EACCES") {
+      throw new SandboxRestrictionError(`${err.code} on AF_UNIX socket`);
+    }
+    throw err;
+  } finally {
+    try {
+      server.close();
+    } catch {}
+    try {
+      fs.rmSync(probeSock, { force: true });
+    } catch {}
+  }
+}
+
 async function spawnBackgroundDaemon(runtime) {
   assertRuntimeReady(runtime);
   fs.mkdirSync(runtime.stateDir, { recursive: true, mode: 0o700 });
@@ -221,7 +321,7 @@ async function spawnBackgroundDaemon(runtime) {
 }
 
 function tryConnectSocket(socketPath, timeoutMs) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     if (!fs.existsSync(socketPath)) {
       resolve(null);
       return;
@@ -236,9 +336,13 @@ function tryConnectSocket(socketPath, timeoutMs) {
       clearTimeout(timer);
       resolve(socket);
     });
-    socket.once("error", () => {
+    socket.once("error", (err) => {
       clearTimeout(timer);
       socket.destroy();
+      if (err?.code === "EPERM" || err?.code === "EACCES") {
+        reject(new SandboxRestrictionError(`${err.code} connecting to daemon socket`));
+        return;
+      }
       resolve(null);
     });
   });

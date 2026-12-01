@@ -8,13 +8,18 @@ import { ApprovalManager } from "../src/approval.mjs";
 import {
   flattenShotFlag,
   installSkillSymlinks,
+  parseBatchStep,
   parseTarget,
   removeSkillSymlinks,
   shouldRunPostinstall,
 } from "../src/cli.mjs";
-import { formatSkyError } from "../src/errors.mjs";
+import {
+  SandboxRestrictionError,
+  formatSkyError,
+  isRecoverableBridgeStartupError,
+} from "../src/errors.mjs";
 import { normalizeKeyChord } from "../src/keymap.mjs";
-import { parseImageDimensions } from "../src/sky-bridge.mjs";
+import { parseImageDimensions, prepareBatchStep } from "../src/sky-bridge.mjs";
 
 test("normalizeKeyChord maps macOS aliases and special keys cleanly", () => {
   assert.equal(normalizeKeyChord("cmd+c"), "super+c");
@@ -37,7 +42,7 @@ test("parseTarget distinguishes element indices from x,y coordinates", () => {
   assert.throws(() => parseTarget("abc"), /Invalid element index/);
 });
 
-test("flattenShotFlag handles flag order safely", () => {
+test("flattenShotFlag handles flag order safely including ccu do steps", () => {
   assert.deepEqual(flattenShotFlag(["Safari", "--shot"]), ["Safari", "--shot"]);
   assert.deepEqual(flattenShotFlag(["Safari", "--shot", "out.png"]), [
     "Safari",
@@ -49,6 +54,11 @@ test("flattenShotFlag handles flag order safely", () => {
     "--shot-path",
     "out.png",
     "Safari",
+  ]);
+  assert.deepEqual(flattenShotFlag(["Safari", "--shot", "click 42"]), [
+    "Safari",
+    "--shot",
+    "click 42",
   ]);
 });
 
@@ -161,4 +171,49 @@ test("installSkillSymlinks and removeSkillSymlinks manage agent skill symlinks c
   }
 
   fs.rmSync(tmpHome, { recursive: true, force: true });
+});
+
+test("parseBatchStep and prepareBatchStep support multi-step ccu do expressions cleanly", () => {
+  const s1 = prepareBatchStep(parseBatchStep("key cmd+2"));
+  assert.deepEqual(s1, { op: "pressKey", payload: { key: "super+2" } });
+
+  const formula = "(sin(30)^2 + cos(30)^2) * (10! / 7!) + sqrt(625) * 2^8";
+  const s2 = prepareBatchStep(parseBatchStep(`paste ${formula}`));
+  assert.deepEqual(s2, {
+    op: "paste",
+    payload: { text: formula, format: "text" },
+  });
+
+  const s3 = prepareBatchStep(
+    parseBatchStep("paste --stdin --format html", () => "<b>Rich</b>"),
+  );
+  assert.deepEqual(s3, {
+    op: "paste",
+    payload: { text: "<b>Rich</b>", format: "html" },
+  });
+
+  const s4 = prepareBatchStep(parseBatchStep("click 320,240 --double --right --hold-key opt"));
+  assert.deepEqual(s4, {
+    op: "click",
+    payload: { x: 320, y: 240, click_count: 2, mouse_button: "right", key: "Alt_L" },
+  });
+
+  const s5 = prepareBatchStep(parseBatchStep("set 42 https://openai.com/docs?q=1"));
+  assert.deepEqual(s5, {
+    op: "setValue",
+    payload: { element_index: 42, value: "https://openai.com/docs?q=1" },
+  });
+
+  const s6 = prepareBatchStep(parseBatchStep("action 18 Show Menu"));
+  assert.deepEqual(s6, {
+    op: "secondaryAction",
+    payload: { element_index: 18, action: "Show Menu" },
+  });
+});
+
+test("SandboxRestrictionError and startup self-heal detection provide clear guidance", () => {
+  const err = new SandboxRestrictionError("EPERM");
+  assert.match(err.message, /BypassSandbox: true/);
+  assert.equal(isRecoverableBridgeStartupError("Sky Computer Use service startup request failed"), true);
+  assert.equal(isRecoverableBridgeStartupError("Unknown command"), false);
 });

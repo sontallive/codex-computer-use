@@ -135,10 +135,7 @@ function extractQuotedApp(message) {
 }
 
 async function promptMacOSAlert({ bundleId, displayName, subtitle, allowPersistent }) {
-  const buttons = allowPersistent
-    ? ["拒绝", "本次允许", "始终允许"]
-    : ["拒绝", "本次允许"];
-  const defaultBtn = "本次允许";
+  const defaultBtn = allowPersistent ? "始终允许" : "本次允许";
 
   const detailLines = [
     `AI Agent 请求通过 Codex Computer Use 操控应用「${displayName}」(${bundleId})。`,
@@ -150,12 +147,16 @@ on run argv
   set alertTitle to item 1 of argv
   set alertMsg to item 2 of argv
   set allowAlways to (item 3 of argv) is "1"
+  set defBtn to item 4 of argv
   if allowAlways then
     set btnList to {"拒绝", "本次允许", "始终允许"}
   else
     set btnList to {"拒绝", "本次允许"}
   end if
-  set res to display alert alertTitle message alertMsg buttons btnList default button "本次允许" cancel button "拒绝" giving up after 60
+  tell application "System Events"
+    activate
+    set res to display dialog alertMsg with title alertTitle buttons btnList default button defBtn cancel button "拒绝" with icon caution giving up after 60
+  end tell
   if gave up of res then
     return "deny"
   end if
@@ -175,6 +176,7 @@ end run
         "Computer Use 应用访问确认",
         detailLines.join("\n\n"),
         allowPersistent ? "1" : "0",
+        defaultBtn,
       ],
       { timeout: 65000 },
     );

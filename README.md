@@ -31,18 +31,24 @@ ccu doctor
 ## 常用命令速览
 
 ```bash
+# 推荐主流程：单次调用批量执行多步 + 自动返回最新 AX 状态 + 结束收起 HUD（对标 Codex 原生体验）
+ccu do com.apple.calculator \
+  "key cmd+2" \
+  "paste (sin(30)^2 + cos(30)^2) * (10! / 7!) + sqrt(625) * 2^8" \
+  "key Return" \
+  --stop
+
+# 状态观测与单步子命令（所有动作子命令均支持 -s/--state、--shot、--stop）
 ccu doctor                                    # 检查运行时、权限与底层服务状态
 ccu apps --running                            # 查看运行中的可操控应用及 bundleId
-ccu state com.apple.Notes                     # 获取应用无障碍树（默认增量 Diff，加 --full 获取全量树）
-ccu state com.apple.Safari --shot             # 同时导出应用窗口独立截图（自动输出可读 PNG 路径与像素宽高）
-ccu click com.apple.Safari 42                 # 按无障碍元素编号点击（也支持窗口坐标如 320,240）
-ccu set com.apple.Safari 42 "openai.com"      # 直接向输入框写入值
-ccu key com.apple.Safari Return               # 发送按键或组合键（兼容 cmd+c / cmd+shift+p / opt+left 等）
-ccu paste com.apple.Notes "内容" --format md  # 粘贴 text / md / html 并自动恢复系统原剪贴板
-ccu scroll com.apple.Safari down 2            # 向下滚动 2 页
-ccu drag com.apple.Safari 100,200 400,200     # 窗口内坐标拖拽
-ccu action com.apple.Safari 42 "Show Menu"    # 触发元素暴露的次级无障碍动作
-ccu stop                                      # 立即结束回合、收起屏幕顶部 HUD 提示条
+ccu state com.apple.Notes                     # 获取应用无障碍树（首次全量，后续默认增量 Diff）
+ccu state com.apple.Safari --shot             # 同时导出应用窗口独立截图（输出可读 PNG 路径与像素宽高）
+ccu do com.apple.Safari "click 42" "set 42 https://openai.com" "key Return" --stop
+ccu paste com.apple.Notes "内容" --format md -s --stop # 粘贴 text/md/html 并自动恢复原剪贴板
+ccu scroll com.apple.Safari down 2 -s         # 向下滚动 2 页并立即返回最新 AX Diff
+ccu drag com.apple.Safari 100,200 400,200 -s  # 窗口内坐标拖拽并返回最新状态
+ccu action com.apple.Safari 42 "Show Menu" -s # 触发元素暴露的次级无障碍动作
+ccu stop                                      # 手动收起屏幕顶部 HUD 提示条（--kill 关闭后台热会话）
 ccu allow com.apple.Safari                    # 预先将指定应用加入持久允许名单
 ```
 

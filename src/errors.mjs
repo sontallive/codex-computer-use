@@ -107,3 +107,26 @@ export function formatSkyError(rawError) {
   }
   return text;
 }
+
+export class SandboxRestrictionError extends Error {
+  constructor(detail = "") {
+    const suffix = detail ? ` (${detail})` : "";
+    super(
+      `Sandbox restriction blocked macOS Computer Use IPC${suffix}.\n` +
+        `Hint: Re-run \`ccu\` outside the command sandbox (e.g. \`BypassSandbox: true\` in Antigravity/agy, \`dangerouslyDisableSandbox: true\` in Claude Code, or escalated permissions in Codex).`,
+    );
+    this.name = "SandboxRestrictionError";
+    this.code = "CCU_SANDBOX_RESTRICTED";
+  }
+}
+
+export function isRecoverableBridgeStartupError(err) {
+  const msg = typeof err === "string" ? err : err?.message || String(err);
+  return (
+    msg.includes("Sky Computer Use service startup request failed") ||
+    msg.includes("Sky Computer Use native pipe startup failed") ||
+    msg.includes("Sky Computer Use native pipe is closed") ||
+    msg.includes("node_repl process exited unexpectedly") ||
+    msg.includes("Daemon connection closed before replying")
+  );
+}

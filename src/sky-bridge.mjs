@@ -5,10 +5,18 @@ import path from "node:path";
 import readline from "node:readline";
 import { ApprovalManager } from "./approval.mjs";
 import { assertRuntimeReady, discoverRuntime } from "./discovery.mjs";
-import { formatSkyError } from "./errors.mjs";
+import { formatSkyError, isRecoverableBridgeStartupError } from "./errors.mjs";
 import { normalizeKeyChord } from "./keymap.mjs";
 
 const MAX_CACHED_SCREENSHOTS = 30;
+
+const SELECT_MODE_MAP = {
+  text: "text",
+  before: "cursor_before",
+  cursor_before: "cursor_before",
+  after: "cursor_after",
+  cursor_after: "cursor_after",
+};
 
 export class SkyBridge {
   constructor(options = {}) {
@@ -116,6 +124,16 @@ export class SkyBridge {
     this._sendRaw({ jsonrpc: "2.0", method: "notifications/initialized" });
   }
 
+  _killChildNow() {
+    if (this.child) {
+      const c = this.child;
+      this.child = null;
+      try {
+        c.kill("SIGKILL");
+      } catch {}
+    }
+  }
+
   async _handleServerRequest(msg) {
     if (
       msg.method === "elicitation/create" ||
@@ -150,45 +168,57 @@ export class SkyBridge {
     });
   }
 
-  async _evalSky(title, bodyCode, argsObj = {}) {
-    await this.ensureStarted();
-    if (!this.activeTurnId) {
-      this.activeTurnId = `turn-${++this.turnCounter}`;
-    }
-
-    const wrappedCode = `{
-      const __sky = (globalThis.__ccuSky ??= (await import("@oai/sky")).sky);
-      const __args = ${JSON.stringify(argsObj)};
-      ${bodyCode}
-    }`;
-
-    const res = await this._rpc("tools/call", {
-      name: "js",
-      arguments: { title, code: wrappedCode },
-    });
-
-    if (res?.isError) {
-      const errText = (res.content || [])
-        .filter((c) => c.type === "text")
-        .map((c) => c.text)
-        .join("\n");
-      throw new Error(formatSkyError(errText || "Unknown Sky execution error"));
-    }
-
-    const textBlocks = (res?.content || [])
-      .filter((c) => c.type === "text")
-      .map((c) => c.text);
-    const imageBlocks = (res?.content || []).filter((c) => c.type === "image");
-
-    const lastText = textBlocks.length > 0 ? textBlocks[textBlocks.length - 1] : "{}";
-    let data = {};
+  async _evalSky(title, bodyCode, argsObj = {}, allowRetry = true) {
     try {
-      data = JSON.parse(lastText);
-    } catch {
-      data = { rawText: lastText };
-    }
+      await this.ensureStarted();
+      if (!this.activeTurnId) {
+        this.activeTurnId = `turn-${++this.turnCounter}`;
+      }
 
-    return { data, imageBlocks };
+      const wrappedCode = `{
+        const __sky = (globalThis.__ccuSky ??= (await import("@oai/sky")).sky);
+        const __args = ${JSON.stringify(argsObj)};
+        ${bodyCode}
+      }`;
+
+      const res = await this._rpc("tools/call", {
+        name: "js",
+        arguments: { title, code: wrappedCode },
+      });
+
+      if (res?.isError) {
+        const errText = (res.content || [])
+          .filter((c) => c.type === "text")
+          .map((c) => c.text)
+          .join("\n");
+        throw new Error(formatSkyError(errText || "Unknown Sky execution error"));
+      }
+
+      const textBlocks = (res?.content || [])
+        .filter((c) => c.type === "text")
+        .map((c) => c.text);
+      const imageBlocks = (res?.content || []).filter((c) => c.type === "image");
+
+      const lastText = textBlocks.length > 0 ? textBlocks[textBlocks.length - 1] : "{}";
+      let data = {};
+      try {
+        data = JSON.parse(lastText);
+      } catch {
+        data = { rawText: lastText };
+      }
+
+      return { data, imageBlocks };
+    } catch (err) {
+      if (isRecoverableBridgeStartupError(err)) {
+        // `@oai/sky` caches client creation in a module-level promise without `.catch()`;
+        // killing `node_repl` ensures a transient startup glitch never poisons future calls.
+        this._killChildNow();
+        if (allowRetry) {
+          return this._evalSky(title, bodyCode, argsObj, false);
+        }
+      }
+      throw err;
+    }
   }
 
   /**
@@ -270,194 +300,305 @@ export class SkyBridge {
     return this.appCache;
   }
 
-  async getState({ app, full = false, shot = false, shotPath = null }) {
+  /**
+   * Executes one or more steps against `app` inside a SINGLE `node_repl` turn (matching Codex's
+   * native `cua_repl` batching), auto-launching the target app if needed, optionally capturing
+   * the resulting AX state / window screenshot, and optionally ending the turn to dismiss the HUD.
+   */
+  async batch({
+    app,
+    steps = [],
+    full = false,
+    shot = false,
+    shotPath = null,
+    includeState = true,
+    stop = false,
+  }) {
     const resolvedApp = await this.resolveApp(app);
+    const wantShot = Boolean(shot || shotPath);
+    const wantState = Boolean(includeState || wantShot);
+    const preparedSteps = steps.map((s) => prepareBatchStep(s));
+
     const { data, imageBlocks } = await this._evalSky(
-      `Get state for ${resolvedApp}`,
+      `Batch (${preparedSteps.length} step${preparedSteps.length === 1 ? "" : "s"}) in ${resolvedApp}`,
       `
-        const state = await __sky.get_app_state({
-          app: __args.app,
-          disableDiff: Boolean(__args.full),
-        });
-        if (__args.shot && state.screenshot?.url) {
-          const fsPromises = await import("node:fs/promises");
-          const { fileURLToPath } = await import("node:url");
-          const bytes = await fsPromises.readFile(fileURLToPath(state.screenshot.url));
-          await nodeRepl.emitImage({ bytes, mimeType: "image/png" });
+        let lastExplicitState = null;
+        let autoLaunched = false;
+
+        const execStep = async (step) => {
+          switch (step.op) {
+            case "state":
+              lastExplicitState = await __sky.get_app_state({
+                app: __args.app,
+                disableDiff: Boolean(step.full),
+              });
+              return;
+            case "click":
+              await __sky.click({ app: __args.app, ...step.payload });
+              lastExplicitState = null;
+              return;
+            case "setValue":
+              await __sky.set_value({ app: __args.app, ...step.payload });
+              lastExplicitState = null;
+              return;
+            case "typeText":
+              await __sky.type_text({ app: __args.app, ...step.payload });
+              lastExplicitState = null;
+              return;
+            case "paste":
+              await __sky.paste({ app: __args.app, ...step.payload });
+              lastExplicitState = null;
+              return;
+            case "pressKey":
+              await __sky.press_key({ app: __args.app, ...step.payload });
+              lastExplicitState = null;
+              return;
+            case "scroll":
+              await __sky.scroll({ app: __args.app, ...step.payload });
+              lastExplicitState = null;
+              return;
+            case "drag":
+              await __sky.drag({ app: __args.app, ...step.payload });
+              lastExplicitState = null;
+              return;
+            case "selectText":
+              await __sky.select_text({ app: __args.app, ...step.payload });
+              lastExplicitState = null;
+              return;
+            case "secondaryAction":
+              await __sky.perform_secondary_action({ app: __args.app, ...step.payload });
+              lastExplicitState = null;
+              return;
+            case "wait":
+              await new Promise((r) => setTimeout(r, step.ms));
+              return;
+            default:
+              throw new Error("Unsupported batch op: " + step.op);
+          }
+        };
+
+        for (const step of __args.steps) {
+          try {
+            await execStep(step);
+          } catch (err) {
+            const msg = String(err?.message || err);
+            if (
+              !autoLaunched &&
+              step.op !== "state" &&
+              (msg.includes("-10007") ||
+                msg.includes("Computer Use is not active for") ||
+                msg.includes("get_app_state") ||
+                /not running|not found/i.test(msg))
+            ) {
+              await __sky.get_app_state({ app: __args.app, disableDiff: true });
+              autoLaunched = true;
+              await execStep(step);
+            } else {
+              throw err;
+            }
+          }
         }
+
+        let finalState = null;
+        if (__args.wantState) {
+          finalState =
+            lastExplicitState ||
+            (await __sky.get_app_state({
+              app: __args.app,
+              disableDiff: Boolean(__args.full || autoLaunched),
+            }));
+
+          if (__args.wantShot && finalState?.screenshot?.url) {
+            const fsPromises = await import("node:fs/promises");
+            const { fileURLToPath } = await import("node:url");
+            const bytes = await fsPromises.readFile(fileURLToPath(finalState.screenshot.url));
+            await nodeRepl.emitImage({ bytes, mimeType: "image/png" });
+          }
+        }
+
         nodeRepl.write(JSON.stringify({
-          app: state.app,
-          hasScreenshot: Boolean(state.screenshot?.url),
-          text: state.text,
+          app: finalState?.app || __args.app,
+          hasState: Boolean(finalState),
+          text: finalState?.text || null,
         }));
       `,
-      { app: resolvedApp, full, shot: Boolean(shot || shotPath) },
+      {
+        app: resolvedApp,
+        steps: preparedSteps,
+        full: Boolean(full),
+        wantState,
+        wantShot,
+      },
     );
 
-    let savedShot = null;
-    if ((shot || shotPath) && imageBlocks.length > 0) {
-      const img = imageBlocks[imageBlocks.length - 1];
-      const buffer = Buffer.from(img.data, "base64");
-      const dims = parseImageDimensions(buffer);
-      const ext = dims.format === "jpeg" ? "jpg" : "png";
-      const targetPath = shotPath
-        ? path.resolve(shotPath)
-        : path.join(
-            this.runtime.screenshotDir,
-            `${Date.now()}-${sanitizeFilename(resolvedApp)}.${ext}`,
-          );
-      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-      fs.writeFileSync(targetPath, buffer);
-      if (!shotPath) {
-        pruneScreenshots(this.runtime.screenshotDir, MAX_CACHED_SCREENSHOTS);
-      }
-      savedShot = {
-        path: targetPath,
-        width: dims.width,
-        height: dims.height,
-        bytes: buffer.length,
-      };
+    const savedShot = wantShot ? this._persistScreenshot(resolvedApp, imageBlocks, shotPath) : null;
+
+    if (stop) {
+      await this.turnEnded();
     }
 
     return {
+      ok: true,
       app: resolvedApp,
-      text: data.text || "",
+      stepsRun: preparedSteps.length,
+      hasState: Boolean(data.hasState),
+      text: data.text ?? null,
       screenshot: savedShot,
+      stopped: Boolean(stop),
     };
   }
 
-  async click({ app, elementIndex, x, y, mouseButton, clickCount, duration, holdKey }) {
-    const resolvedApp = await this.resolveApp(app);
-    const payload = { app: resolvedApp };
-    if (elementIndex !== undefined) {
-      payload.element_index = elementIndex;
-    } else {
-      payload.x = x;
-      payload.y = y;
+  _persistScreenshot(resolvedApp, imageBlocks, shotPath) {
+    if (!imageBlocks || imageBlocks.length === 0) return null;
+    const img = imageBlocks[imageBlocks.length - 1];
+    const buffer = Buffer.from(img.data, "base64");
+    const dims = parseImageDimensions(buffer);
+    const ext = dims.format === "jpeg" ? "jpg" : "png";
+    const targetPath = shotPath
+      ? path.resolve(shotPath)
+      : path.join(
+          this.runtime.screenshotDir,
+          `${Date.now()}-${sanitizeFilename(resolvedApp)}.${ext}`,
+        );
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, buffer);
+    if (!shotPath) {
+      pruneScreenshots(this.runtime.screenshotDir, MAX_CACHED_SCREENSHOTS);
     }
-    if (mouseButton) payload.mouse_button = mouseButton;
-    if (clickCount) payload.click_count = clickCount;
-    if (duration !== undefined) payload.duration = duration;
-    if (holdKey) payload.key = normalizeKeyChord(holdKey);
-
-    await this._evalSky(
-      `Click in ${resolvedApp}`,
-      `await __sky.click(__args); nodeRepl.write(JSON.stringify({ ok: true }));`,
-      payload,
-    );
-    return { ok: true, app: resolvedApp };
-  }
-
-  async setValue({ app, elementIndex, value }) {
-    const resolvedApp = await this.resolveApp(app);
-    await this._evalSky(
-      `Set value in ${resolvedApp}`,
-      `await __sky.set_value(__args); nodeRepl.write(JSON.stringify({ ok: true }));`,
-      { app: resolvedApp, element_index: elementIndex, value: String(value) },
-    );
-    return { ok: true, app: resolvedApp };
-  }
-
-  async typeText({ app, text }) {
-    const resolvedApp = await this.resolveApp(app);
-    await this._evalSky(
-      `Type text in ${resolvedApp}`,
-      `await __sky.type_text(__args); nodeRepl.write(JSON.stringify({ ok: true }));`,
-      { app: resolvedApp, text: String(text) },
-    );
-    return { ok: true, app: resolvedApp };
-  }
-
-  async paste({ app, text, format = "text" }) {
-    if (!["text", "md", "html"].includes(format)) {
-      throw new Error(`Invalid paste format "${format}". Expected: text, md, or html.`);
-    }
-    const resolvedApp = await this.resolveApp(app);
-    await this._evalSky(
-      `Paste (${format}) in ${resolvedApp}`,
-      `await __sky.paste(__args); nodeRepl.write(JSON.stringify({ ok: true }));`,
-      { app: resolvedApp, text: String(text), format },
-    );
-    return { ok: true, app: resolvedApp, format };
-  }
-
-  async pressKey({ app, key, duration }) {
-    const resolvedApp = await this.resolveApp(app);
-    const normalizedKey = normalizeKeyChord(key);
-    const payload = { app: resolvedApp, key: normalizedKey };
-    if (duration !== undefined) payload.duration = duration;
-    await this._evalSky(
-      `Press key ${normalizedKey} in ${resolvedApp}`,
-      `await __sky.press_key(__args); nodeRepl.write(JSON.stringify({ ok: true, key: __args.key }));`,
-      payload,
-    );
-    return { ok: true, app: resolvedApp, key: normalizedKey };
-  }
-
-  async scroll({ app, direction, pages = 1, elementIndex, x, y }) {
-    const resolvedApp = await this.resolveApp(app);
-    const payload = { app: resolvedApp, direction, pages };
-    if (elementIndex !== undefined) payload.element_index = elementIndex;
-    else if (x !== undefined && y !== undefined) {
-      payload.x = x;
-      payload.y = y;
-    }
-    await this._evalSky(
-      `Scroll ${direction} in ${resolvedApp}`,
-      `await __sky.scroll(__args); nodeRepl.write(JSON.stringify({ ok: true }));`,
-      payload,
-    );
-    return { ok: true, app: resolvedApp };
-  }
-
-  async drag({ app, fromX, fromY, toX, toY }) {
-    const resolvedApp = await this.resolveApp(app);
-    await this._evalSky(
-      `Drag in ${resolvedApp}`,
-      `await __sky.drag(__args); nodeRepl.write(JSON.stringify({ ok: true }));`,
-      { app: resolvedApp, from_x: fromX, from_y: fromY, to_x: toX, to_y: toY },
-    );
-    return { ok: true, app: resolvedApp };
-  }
-
-  async selectText({ app, elementIndex, text, prefix, suffix, mode = "text" }) {
-    const modeMap = {
-      text: "text",
-      before: "cursor_before",
-      cursor_before: "cursor_before",
-      after: "cursor_after",
-      cursor_after: "cursor_after",
+    return {
+      path: targetPath,
+      width: dims.width,
+      height: dims.height,
+      bytes: buffer.length,
     };
-    const selection_type = modeMap[mode];
-    if (!selection_type) {
-      throw new Error(`Invalid selection mode "${mode}". Expected: text, before, or after.`);
-    }
-    const resolvedApp = await this.resolveApp(app);
-    const payload = {
-      app: resolvedApp,
-      element_index: elementIndex,
-      text: String(text),
-      selection_type,
-    };
-    if (prefix !== undefined) payload.prefix = prefix;
-    if (suffix !== undefined) payload.suffix = suffix;
-
-    await this._evalSky(
-      `Select text in ${resolvedApp}`,
-      `await __sky.select_text(__args); nodeRepl.write(JSON.stringify({ ok: true }));`,
-      payload,
-    );
-    return { ok: true, app: resolvedApp };
   }
 
-  async secondaryAction({ app, elementIndex, action }) {
-    const resolvedApp = await this.resolveApp(app);
-    await this._evalSky(
-      `Secondary action "${action}" in ${resolvedApp}`,
-      `await __sky.perform_secondary_action(__args); nodeRepl.write(JSON.stringify({ ok: true }));`,
-      { app: resolvedApp, element_index: elementIndex, action: String(action) },
-    );
-    return { ok: true, app: resolvedApp, action };
+  async getState({ app, full = false, shot = false, shotPath = null, stop = false }) {
+    return this.batch({
+      app,
+      steps: [{ op: "state", full: Boolean(full) }],
+      full,
+      shot,
+      shotPath,
+      includeState: true,
+      stop,
+    });
+  }
+
+  async click({ app, state = false, full = false, shot = false, shotPath = null, stop = false, ...rest }) {
+    return this.batch({
+      app,
+      steps: [{ op: "click", ...rest }],
+      full,
+      shot,
+      shotPath,
+      includeState: Boolean(state || shot || shotPath),
+      stop,
+    });
+  }
+
+  async setValue({ app, state = false, full = false, shot = false, shotPath = null, stop = false, ...rest }) {
+    return this.batch({
+      app,
+      steps: [{ op: "setValue", ...rest }],
+      full,
+      shot,
+      shotPath,
+      includeState: Boolean(state || shot || shotPath),
+      stop,
+    });
+  }
+
+  async typeText({ app, state = false, full = false, shot = false, shotPath = null, stop = false, ...rest }) {
+    return this.batch({
+      app,
+      steps: [{ op: "typeText", ...rest }],
+      full,
+      shot,
+      shotPath,
+      includeState: Boolean(state || shot || shotPath),
+      stop,
+    });
+  }
+
+  async paste({ app, state = false, full = false, shot = false, shotPath = null, stop = false, ...rest }) {
+    return this.batch({
+      app,
+      steps: [{ op: "paste", ...rest }],
+      full,
+      shot,
+      shotPath,
+      includeState: Boolean(state || shot || shotPath),
+      stop,
+    });
+  }
+
+  async pressKey({ app, state = false, full = false, shot = false, shotPath = null, stop = false, ...rest }) {
+    return this.batch({
+      app,
+      steps: [{ op: "pressKey", ...rest }],
+      full,
+      shot,
+      shotPath,
+      includeState: Boolean(state || shot || shotPath),
+      stop,
+    });
+  }
+
+  async scroll({ app, state = false, full = false, shot = false, shotPath = null, stop = false, ...rest }) {
+    return this.batch({
+      app,
+      steps: [{ op: "scroll", ...rest }],
+      full,
+      shot,
+      shotPath,
+      includeState: Boolean(state || shot || shotPath),
+      stop,
+    });
+  }
+
+  async drag({ app, state = false, full = false, shot = false, shotPath = null, stop = false, ...rest }) {
+    return this.batch({
+      app,
+      steps: [{ op: "drag", ...rest }],
+      full,
+      shot,
+      shotPath,
+      includeState: Boolean(state || shot || shotPath),
+      stop,
+    });
+  }
+
+  async selectText({ app, state = false, full = false, shot = false, shotPath = null, stop = false, ...rest }) {
+    return this.batch({
+      app,
+      steps: [{ op: "selectText", ...rest }],
+      full,
+      shot,
+      shotPath,
+      includeState: Boolean(state || shot || shotPath),
+      stop,
+    });
+  }
+
+  async secondaryAction({
+    app,
+    state = false,
+    full = false,
+    shot = false,
+    shotPath = null,
+    stop = false,
+    ...rest
+  }) {
+    return this.batch({
+      app,
+      steps: [{ op: "secondaryAction", ...rest }],
+      full,
+      shot,
+      shotPath,
+      includeState: Boolean(state || shot || shotPath),
+      stop,
+    });
   }
 
   async turnEnded() {
@@ -498,6 +639,111 @@ export class SkyBridge {
       this.child = null;
       c.kill("SIGTERM");
     }
+  }
+}
+
+export function prepareBatchStep(step) {
+  switch (step.op) {
+    case "state":
+      return { op: "state", full: Boolean(step.full) };
+
+    case "click": {
+      const payload = {};
+      if (step.elementIndex !== undefined) {
+        payload.element_index = step.elementIndex;
+      } else {
+        payload.x = step.x;
+        payload.y = step.y;
+      }
+      if (step.mouseButton) payload.mouse_button = step.mouseButton;
+      if (step.clickCount) payload.click_count = step.clickCount;
+      if (step.duration !== undefined) payload.duration = step.duration;
+      if (step.holdKey) payload.key = normalizeKeyChord(step.holdKey);
+      return { op: "click", payload };
+    }
+
+    case "setValue":
+      return {
+        op: "setValue",
+        payload: { element_index: step.elementIndex, value: String(step.value) },
+      };
+
+    case "typeText":
+      return {
+        op: "typeText",
+        payload: { text: String(step.text) },
+      };
+
+    case "paste": {
+      const format = step.format || "text";
+      if (!["text", "md", "html"].includes(format)) {
+        throw new Error(`Invalid paste format "${format}". Expected: text, md, or html.`);
+      }
+      return {
+        op: "paste",
+        payload: { text: String(step.text), format },
+      };
+    }
+
+    case "pressKey": {
+      const normalizedKey = normalizeKeyChord(step.key);
+      const payload = { key: normalizedKey };
+      if (step.duration !== undefined) payload.duration = step.duration;
+      return { op: "pressKey", payload };
+    }
+
+    case "scroll": {
+      const payload = { direction: step.direction, pages: step.pages ?? 1 };
+      if (step.elementIndex !== undefined) payload.element_index = step.elementIndex;
+      else if (step.x !== undefined && step.y !== undefined) {
+        payload.x = step.x;
+        payload.y = step.y;
+      }
+      return { op: "scroll", payload };
+    }
+
+    case "drag":
+      return {
+        op: "drag",
+        payload: {
+          from_x: step.fromX,
+          from_y: step.fromY,
+          to_x: step.toX,
+          to_y: step.toY,
+        },
+      };
+
+    case "selectText": {
+      const selection_type = SELECT_MODE_MAP[step.mode || "text"];
+      if (!selection_type) {
+        throw new Error(`Invalid selection mode "${step.mode}". Expected: text, before, or after.`);
+      }
+      const payload = {
+        element_index: step.elementIndex,
+        text: String(step.text),
+        selection_type,
+      };
+      if (step.prefix !== undefined) payload.prefix = step.prefix;
+      if (step.suffix !== undefined) payload.suffix = step.suffix;
+      return { op: "selectText", payload };
+    }
+
+    case "secondaryAction":
+      return {
+        op: "secondaryAction",
+        payload: { element_index: step.elementIndex, action: String(step.action) },
+      };
+
+    case "wait": {
+      const sec = Number(step.seconds);
+      if (!Number.isFinite(sec) || sec < 0 || sec > 30) {
+        throw new Error(`Invalid wait duration "${step.seconds}". Expected 0..30 seconds.`);
+      }
+      return { op: "wait", ms: Math.round(sec * 1000) };
+    }
+
+    default:
+      throw new Error(`Unknown step op "${step.op}"`);
   }
 }
 

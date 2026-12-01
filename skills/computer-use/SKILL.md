@@ -5,90 +5,95 @@ description: Control native macOS desktop applications and browsers through Code
 
 # macOS Computer Use (`ccu`)
 
-Operate local macOS apps through `ccu` (powered by ChatGPT / Codex Desktop's native Sky Accessibility & Appshot engine). Each app is targeted by window without global multi-monitor coordinate drift, and background sessions preserve Accessibility (AX) tree diffs automatically.
+Operate local macOS apps through `ccu` (powered by ChatGPT / Codex Desktop's native Sky Accessibility & Appshot engine). Targets individual app windows without multi-monitor coordinate drift and preserves AX tree diffs across calls.
 
-## Setup
+## Critical Execution Rules
 
-Run `ccu` directly. If `ccu` is not on `PATH`, run `npx -y codex-computer-use <cmd>` or install globally once with `npm install -g codex-computer-use`. Run `ccu doctor` if a command reports missing runtime or macOS permissions.
+1. **Always bypass the command sandbox on the VERY FIRST call**: `ccu` communicates with macOS `SkyComputerUseService` over host Unix sockets outside workspace sandboxes. Always pass `BypassSandbox: true` (Antigravity / `agy`), `dangerouslyDisableSandbox: true` (Claude Code), or escalated permissions on **every** `ccu` command—never run a sandboxed attempt first.
+2. **Use maximum synchronous wait time** (e.g. `WaitMsBeforeAsync: 10000`, never tiny 1–5s timeouts): Sky automatically waits ~1–5s for UI loading to settle, and first-time access to a new app may prompt a native macOS approval dialog.
+3. **Minimize shell turns with `ccu do`**: Every extra command adds an LLM turn and user approval prompt. Batch all deterministic actions into **one** `ccu do <app> ...` call, and pass `--stop` on the final GUI call to dismiss the HUD banner in the same command.
+4. **Never use `osascript` / AppleScript / JXA / CGEvent** unless the user explicitly asks for them.
 
-Do not use AppleScript (`osascript`), JXA, or raw CGEvent scripts unless explicitly requested by the user.
+## Core Workflows (1–2 Commands Total)
 
-## Core Workflow
-
-### 1. Observe Target App (AX-First)
-
-```bash
-# List available & running apps (shows display name and bundleId)
-ccu apps
-
-# Inspect an app's indexed Accessibility (AX) tree (launches app in background if needed)
-ccu state com.apple.Notes
-```
-
-- Prefer passing exact **bundle IDs** (e.g. `com.apple.Safari`, `com.google.Chrome`, `com.apple.Notes`) to avoid ambiguity.
-- `ccu state <app>` returns an **incremental diff** from the previous observation for token efficiency. Pass `--full` when you need a complete fresh tree.
-
-### 2. Act & Verify in One Shell Turn
-
-Chain deterministic actions with `&&` and end with `ccu state <app>` so fresh element indices are returned in one round trip:
+### Fast Path (1 Command) — Shortcut / Paste Driven Apps
+`ccu do` auto-launches closed apps, runs all steps in one Sky turn, prints the resulting AX state/diff automatically, and `--stop` cleans up the HUD:
 
 ```bash
-ccu click com.apple.Safari 42 \
-  && ccu set com.apple.Safari 42 "https://example.com" \
-  && ccu key com.apple.Safari Return \
-  && ccu state com.apple.Safari
+# Example: Calculate complex expression in Calculator (Basic -> Scientific -> Paste -> Evaluate -> Stop HUD)
+ccu do com.apple.calculator \
+  "key cmd+2" \
+  "paste (sin(30)^2 + cos(30)^2) * (10! / 7!) + sqrt(625) * 2^8" \
+  "key Return" \
+  --stop
 ```
 
-### 3. Visual Context & Coordinate Fallback (`--shot`)
+### Standard Path (2 Commands) — Inspect AX Indices Then Batch Act
 
-When an app has incomplete AX elements (custom canvases, games, unlabelled icons) or you need to visually verify layout, capture an app-window screenshot:
+```bash
+# 1. Inspect AX tree (auto-launches app; first call is ALREADY full — omit --full!)
+ccu state com.apple.Safari
+
+# 2. Batch click/set/key + auto-return updated AX diff + dismiss HUD in ONE call
+ccu do com.apple.Safari \
+  "click 42" \
+  "set 42 https://example.com" \
+  "key Return" \
+  --stop
+```
+
+- **Do NOT pass `--full` routinely**: First observation of an app is automatically full, and default incremental diffs (`~` changed, `+` added) already capture mode switches and updates in far fewer tokens. Pass `--full` only if element indices become desynchronized.
+- **Stop as soon as the result is visible**: Once the AX output shows the expected value or target state, reply immediately—do not run redundant verification or standalone `ccu stop` calls.
+
+### Visual Context & Coordinate Fallback (`--shot`)
+
+Use `--shot` only when AX elements are incomplete (canvases, unlabelled icons) or visual verification is required:
 
 ```bash
 ccu state com.apple.Safari --shot
-# Prints: # Screenshot: /var/folders/.../screenshots/1764...-com.apple.Safari.png (1280x800px)
+# Prints: # Screenshot: /var/folders/.../screenshots/...png (1280x800px)
 ```
 
-Read the printed `.png` file with your image/file-viewing tool, then click or drag using **window-screenshot `x,y` coordinates**:
+View the `.png` path with your file/image reader, then act using window-screenshot `x,y` coordinates:
 
 ```bash
-ccu click com.apple.Safari 640,320 && ccu state com.apple.Safari
+ccu do com.apple.Safari "click 640,320" --stop
 ```
 
-### 4. Finish Cleanly
+## Common macOS Bundle IDs (Skip `ccu apps` When Known)
 
-When the GUI portion of the task is complete, dismiss the macOS Computer Use HUD banner:
+- Calculator: `com.apple.calculator` | Notes: `com.apple.Notes` | Reminders: `com.apple.reminders`
+- Safari: `com.apple.Safari` | Chrome: `com.google.Chrome` | Finder: `com.apple.finder`
+- Mail: `com.apple.mail` | Calendar: `com.apple.iCal` | Preview: `com.apple.Preview`
+- TextEdit: `com.apple.TextEdit` | System Settings: `com.apple.systempreferences`
+- Unknown app? Run `ccu apps` (or `ccu apps --running`) once to check its bundle ID.
 
-```bash
-ccu stop
-```
+## Command & `ccu do` Step Reference
 
-## Command Reference
-
-| Command | Description |
+| Command / `ccu do` Step | Purpose |
 | --- | --- |
-| `ccu doctor` | Verify `ChatGPT.app` runtime, `SkyComputerUseService`, and permissions |
-| `ccu apps [--running]` | List targetable macOS apps and their bundle IDs |
-| `ccu state <app> [--full] [--shot [out.png]]` | Get AX tree (diff by default) and optional window screenshot |
-| `ccu click <app> <el \| x,y> [--right\|--middle] [--double] [--hold-key <k>] [--duration <s>]` | Click AX element index (e.g. `42`) or window coords (e.g. `320,240`) |
-| `ccu set <app> <el> <value>` | Directly set value of an editable AX control |
-| `ccu type <app> <text>` | Type characters at current focus |
-| `ccu paste <app> [text] [--stdin] [--format text\|md\|html]` | Paste content and **automatically restore the user's clipboard** |
-| `ccu key <app> <chord>` | Press key or shortcut (`Return`, `Escape`, `Tab`, `cmd+c`, `cmd+shift+p`, `alt+Left`) |
-| `ccu scroll <app> <up\|down\|left\|right> [pages] [--at <el\|x,y>]` | Scroll window or specific element/coordinate by page count |
-| `ccu drag <app> <fromX,fromY> <toX,toY>` | Drag between two window-screenshot coordinates |
-| `ccu select <app> <el> <text> [--prefix <s>] [--suffix <s>] [--mode text\|before\|after]` | Select substring or position cursor inside an editable element |
-| `ccu action <app> <el> <actionName>` | Invoke an exposed secondary AX action (`Show Menu`, `Expand`, `Increment`, etc.) |
-| `ccu stop` | Dismiss active Computer Use HUD immediately |
+| `ccu state <app> [--full] [--shot [out.png]] [--stop]` | Observe AX tree (diff after 1st call) & optional screenshot |
+| `ccu do <app> "<step1>" ["<step2>" ...] [--shot] [--full] [--stop]` | **Preferred**: run multiple steps in one IPC call + return final AX state |
+| Step `"click <el\|x,y> [--right\|--middle] [--double] [--hold-key <k>] [--duration <s>]"` | Click AX element index (`42`) or window coords (`320,240`) |
+| Step `"set <el> <value>"` | Directly set value of an editable AX control (fast, IME-safe) |
+| Step `"paste [--stdin] [--format text\|md\|html] <text>"` | Paste text/Markdown/HTML and **auto-restore user's clipboard** |
+| Step `"type <text>"` | Type characters into current focus |
+| Step `"key <chord> [--duration <s>]"` | Press key/shortcut (`Return`, `Escape`, `Tab`, `cmd+c`, `cmd+shift+p`, `opt+left`) |
+| Step `"scroll <up\|down\|left\|right> [pages] [--at <el\|x,y>]"` | Scroll window or specific element/coordinate by pages |
+| Step `"drag <fromX,fromY> <toX,toY>"` | Drag between two window-screenshot coordinates |
+| Step `"select <el> <text> [--prefix <s>] [--suffix <s>] [--mode text\|before\|after]"` | Select substring or position cursor inside an editable element |
+| Step `"action <el> <actionName>"` | Invoke exposed secondary AX action (`Show Menu`, `Expand`, `Raise`, etc.) |
+| `ccu apps [--running]` / `ccu doctor` / `ccu stop` | List apps / check runtime & permissions / manually dismiss HUD |
 
-## Best Practices & Safety
+For multiline, CJK, or rich HTML/Markdown content, pipe via stdin into `ccu do`:
 
-- **No manual `sleep` needed**: `ccu state` automatically waits ~1–5s after recent actions for UI/loading indicators to settle.
-- **Prefer `paste` for multiline, CJK, or rich content**: Pipe content cleanly via stdin to avoid shell escaping issues:
-  ```bash
-  cat <<'EOF' | ccu paste com.apple.Notes --stdin --format html
-  <h2>Summary</h2><ul><li>Item 1</li><li>Item 2</li></ul>
-  EOF
-  ```
-- **Re-derive indices**: Never reuse stale element indices across UI changes without checking the latest `ccu state`.
-- **Confirm high-impact actions**: Ask the user before deleting files/cloud data, sending external messages/emails/forms, executing financial transactions, or changing OS security settings.
-- **Respect user takeover**: If an error reports `userStoppedSession (-10012)` (`Esc` pressed) or `userIntervened (-10016)`, stop immediately and ask the user before taking further GUI actions.
+```bash
+cat <<'EOF' | ccu do com.apple.Notes "key cmd+n" "paste --stdin --format html" --stop
+<h2>Summary</h2><ul><li>Item 1</li><li>Item 2</li></ul>
+EOF
+```
+
+## Safety & User Takeover
+
+- **Confirm high-impact actions**: Ask the user before deleting data, sending external messages/emails/forms, executing financial transactions, or changing OS security settings.
+- **Respect user takeover**: On `userStoppedSession (-10012)` (`Esc` pressed) or `userIntervened (-10016)`, stop immediately and ask the user before taking further GUI actions.
