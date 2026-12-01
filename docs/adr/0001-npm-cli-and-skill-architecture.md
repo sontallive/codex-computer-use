@@ -10,9 +10,9 @@
 
 围绕 **“足够简单、开箱即用、功能完备”** 三个核心诉求，对交付形态进行收敛：
 
-- **不自造多端配置安装器，直接复用 `npm` + `Agent Skills` 标准生态**：
-  - 用户只需装一个标准零依赖 npm 包：`npm install -g codex-computer-use`（提供 `ccu` 命令）；
-  - 通过社区通用生态命令 `npx skills add <owner>/codex-computer-use`（或自带的 `ccu skill` 软链命令），即可直接把 `skills/computer-use/SKILL.md` 挂载到 Claude Code、Codex、Antigravity、Cursor、Gemini CLI、OpenCode 等所有主流 Agent 中。
+- **一条 `npm install -g` 完成 CLI + Agent Skill 双挂载**：
+  - CLI 代码与 `skills/computer-use/SKILL.md` 打包在**同一个零依赖 npm 包**中；
+  - 用户只需执行一条 `npm install -g codex-computer-use`，`postinstall` 钩子会自动把内置的 `SKILL.md` 软链到 `~/.agents/skills/computer-use` 及已安装的 `~/.claude/skills`、`~/.codex/skills` 目录中（无需手动装第二个包）；同时也完全兼容社区 `npx skills add <owner>/codex-computer-use` 纯 Skill 分发流与 `ccu skill [install|remove]` 手动修复/移除。
 - **不做冗余的重量级 MCP Server 层**：
   - MCP Server 会在每轮对话固定占用数千 Token 的 Schema 上下文，且各家客户端对 `elicitation/create` 与图片回传支持参差不齐；
   - 采用与 `agent-browser`、`agent-device`、`cad` 完全一致的 **「Skill 渐进式披露 + 轻量 CLI」** 范式：闲时仅占 ~50 Tokens，需要操控桌面应用时 Agent 读取 `SKILL.md` 并通过终端调用 `ccu`，截图直接落盘为标准 `.png` 供 Agent 原生读图工具查看；多步连续操作直接用现成的 Shell `&&` 串联，无需发明复杂的批量 JSON 协议。

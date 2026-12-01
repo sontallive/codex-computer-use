@@ -21,6 +21,7 @@
     "README.md"
   ],
   "scripts": {
+    "postinstall": "node ./bin/ccu.mjs __postinstall",
     "test": "node --test test/*.test.mjs"
   },
   "keywords": [

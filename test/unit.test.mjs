@@ -5,7 +5,13 @@ import path from "node:path";
 import test from "node:test";
 
 import { ApprovalManager } from "../src/approval.mjs";
-import { flattenShotFlag, parseTarget } from "../src/cli.mjs";
+import {
+  flattenShotFlag,
+  installSkillSymlinks,
+  parseTarget,
+  removeSkillSymlinks,
+  shouldRunPostinstall,
+} from "../src/cli.mjs";
 import { formatSkyError } from "../src/errors.mjs";
 import { normalizeKeyChord } from "../src/keymap.mjs";
 import { parseImageDimensions } from "../src/sky-bridge.mjs";
@@ -110,4 +116,49 @@ test("formatSkyError adds actionable hints for known error codes", () => {
   const msg = formatSkyError("Request failed with code -10012");
   assert.match(msg, /userStoppedSession -10012/);
   assert.match(msg, /pressed Esc/);
+});
+
+test("shouldRunPostinstall only triggers on global installs unless forced", () => {
+  assert.equal(shouldRunPostinstall({ npm_config_global: "true" }, "/pkg/src/cli.mjs"), true);
+  assert.equal(shouldRunPostinstall({}, "/pkg/src/cli.mjs"), false);
+  assert.equal(
+    shouldRunPostinstall({ npm_config_global: "true", CI: "true" }, "/pkg/src/cli.mjs"),
+    false,
+  );
+  assert.equal(
+    shouldRunPostinstall(
+      { npm_config_global: "true", CCU_SKIP_SKILL_INSTALL: "1" },
+      "/pkg/src/cli.mjs",
+    ),
+    false,
+  );
+  assert.equal(
+    shouldRunPostinstall({}, "/Users/test/.bun/install/global/node_modules/ccu/src/cli.mjs"),
+    true,
+  );
+});
+
+test("installSkillSymlinks and removeSkillSymlinks manage agent skill symlinks cleanly", () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "ccu-home-"));
+  fs.mkdirSync(path.join(tmpHome, ".claude"), { recursive: true });
+  fs.mkdirSync(path.join(tmpHome, ".codex"), { recursive: true });
+
+  const linked = installSkillSymlinks({ home: tmpHome, quiet: true });
+  assert.equal(linked.length, 3);
+
+  for (const dest of linked) {
+    assert.equal(fs.existsSync(path.join(dest, "SKILL.md")), true);
+  }
+  assert.equal(
+    fs.readlinkSync(path.join(tmpHome, ".claude", "skills", "computer-use")),
+    "../../.agents/skills/computer-use",
+  );
+
+  const removed = removeSkillSymlinks({ home: tmpHome, quiet: true });
+  assert.equal(removed.length, 3);
+  for (const dest of linked) {
+    assert.equal(fs.existsSync(dest), false);
+  }
+
+  fs.rmSync(tmpHome, { recursive: true, force: true });
 });

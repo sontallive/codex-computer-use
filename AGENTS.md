@@ -7,7 +7,7 @@
 ## Architecture Summary
 
 `codex-computer-use` is intentionally lightweight and ecosystem-native:
-- **Zero-dependency npm CLI (`ccu` / `codex-computer-use`)** + **Standard Agent Skill (`skills/computer-use/SKILL.md`)** (compatible with `npx skills add` and `ccu skill`).
+- **Zero-dependency npm CLI (`ccu` / `codex-computer-use`)** + **Standard Agent Skill (`skills/computer-use/SKILL.md`)** bundled in a single npm package (`npm install -g` auto-links the skill via `postinstall`, and remains compatible with `npx skills add` and `ccu skill [install|remove]`).
 - **Critical macOS Signing Constraint**: `SkyBridge` (`node_repl`) must be spawned from a process running on OpenAI's signed `cua_node/bin/node` (`TeamIdentifier = 2DC432GLL2`), which `src/daemon.mjs` enforces automatically via `spawn(runtime.nodeBin, [entryScript, "__daemon"])` while allowing the thin CLI (`bin/ccu.mjs`) to run on any user `node` installation (`>= 20`). Never replace `runtime.nodeBin` with `process.execPath` in `spawnBackgroundDaemon`, or macOS TCC / `SkyComputerUseService` will reject the native pipe connection.
 - **Mandatory `node_repl` env**: Always keep `NODE_REPL_LAZY_TRUSTED_WORKER="0"` and `NODE_REPL_JS_BANNER=""` when spawning `node_repl`.
 

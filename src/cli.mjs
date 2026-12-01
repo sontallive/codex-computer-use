@@ -25,7 +25,7 @@ Usage:
   ccu stop [--kill]                              End active turn & dismiss HUD (--kill stops background daemon)
   ccu allow <bundleId> | deny <bundleId>         Pre-authorize or block an app bundle ID
   ccu approvals                                  List current app approval rules
-  ccu skill [install]                            Link bundled computer-use SKILL.md into local agent skill directories
+  ccu skill [install|remove]                     Repair or remove local Agent Skill symlinks (auto-run on npm i -g)
 
 Click options:
   --right | --middle    Mouse button (default: left)
@@ -49,6 +49,11 @@ export async function main(argv = process.argv.slice(2)) {
 
   if (cmd === "__daemon") {
     await runDaemonServer();
+    return;
+  }
+
+  if (cmd === "__postinstall") {
+    runPostinstallHook();
     return;
   }
 
@@ -373,7 +378,14 @@ export async function main(argv = process.argv.slice(2)) {
     }
 
     case "skill": {
-      installSkillSymlinks();
+      const action = rest[0] || "install";
+      if (action === "remove" || action === "uninstall" || action === "--remove") {
+        removeSkillSymlinks();
+      } else if (action === "install") {
+        installSkillSymlinks();
+      } else {
+        throw new Error(`Unknown skill action "${action}". Usage: ccu skill [install|remove]`);
+      }
       return;
     }
 
@@ -456,29 +468,118 @@ function outputActionResult(res, asJson) {
   }
 }
 
-function installSkillSymlinks() {
+export function shouldRunPostinstall(
+  env = process.env,
+  scriptPath = fileURLToPath(import.meta.url),
+) {
+  if (env.CCU_SKIP_SKILL_INSTALL === "1" || env.CCU_SKIP_SKILL_INSTALL === "true") {
+    return false;
+  }
+  if (env.CCU_FORCE_POSTINSTALL === "1") {
+    return true;
+  }
+  if (env.CI === "true" || env.CI === "1") {
+    return false;
+  }
+  return (
+    env.npm_config_global === "true" ||
+    /[\\/](?:\.bun[\\/]install[\\/]global|pnpm[\\/]global)[\\/]/.test(scriptPath)
+  );
+}
+
+function runPostinstallHook() {
+  if (!shouldRunPostinstall()) return;
+  try {
+    installSkillSymlinks({ quiet: true });
+  } catch {
+    // Never fail `npm install -g` if user home directory is restricted or sandboxed
+  }
+}
+
+function resolveUserHome(explicitHome) {
+  if (explicitHome) return explicitHome;
+  if (process.env.CCU_HOME) return process.env.CCU_HOME;
+  if (process.getuid?.() === 0 && process.env.SUDO_USER) {
+    const sudoHome = path.join("/Users", process.env.SUDO_USER);
+    if (fs.existsSync(sudoHome)) return sudoHome;
+  }
+  return os.homedir();
+}
+
+function maybeFixSudoOwner(targetPath) {
+  if (process.getuid?.() === 0 && process.env.SUDO_UID && process.env.SUDO_GID) {
+    try {
+      fs.lchownSync(targetPath, Number(process.env.SUDO_UID), Number(process.env.SUDO_GID));
+    } catch {}
+  }
+}
+
+function ensureDirOwned(dirPath) {
+  if (!fs.existsSync(dirPath)) {
+    fs.mkdirSync(dirPath, { recursive: true });
+    maybeFixSudoOwner(dirPath);
+  }
+}
+
+export function installSkillSymlinks({ home = resolveUserHome(), quiet = false } = {}) {
   const skillSrc = fileURLToPath(new URL("../skills/computer-use", import.meta.url));
-  const home = os.homedir();
-  const canonicalDest = path.join(home, ".agents/skills/computer-use");
+  const agentsRoot = path.join(home, ".agents");
+  const agentsSkillsDir = path.join(agentsRoot, "skills");
+  const canonicalDest = path.join(agentsSkillsDir, "computer-use");
 
-  fs.mkdirSync(path.dirname(canonicalDest), { recursive: true });
+  ensureDirOwned(agentsRoot);
+  ensureDirOwned(agentsSkillsDir);
   replaceSymlink(skillSrc, canonicalDest);
-  console.log(`✓ Linked skill -> ${canonicalDest}`);
+  const linked = [canonicalDest];
 
-  const agentDirs = [
-    path.join(home, ".claude/skills"),
-    path.join(home, ".codex/skills"),
-  ];
-  for (const dir of agentDirs) {
-    if (fs.existsSync(dir)) {
-      const dest = path.join(dir, "computer-use");
-      replaceSymlink(canonicalDest, dest);
+  const agentRoots = [path.join(home, ".claude"), path.join(home, ".codex")];
+  for (const root of agentRoots) {
+    if (fs.existsSync(root)) {
+      const skillsDir = path.join(root, "skills");
+      ensureDirOwned(skillsDir);
+      const dest = path.join(skillsDir, "computer-use");
+      replaceSymlink(path.relative(skillsDir, canonicalDest), dest);
+      linked.push(dest);
+    }
+  }
+
+  if (!quiet) {
+    for (const dest of linked) {
       console.log(`✓ Linked skill -> ${dest}`);
     }
   }
-  console.log(
-    `\nTip: You can also manage or distribute this skill across 40+ agents via \`npx skills add <repo>\`.`,
-  );
+  return linked;
+}
+
+export function removeSkillSymlinks({ home = resolveUserHome(), quiet = false } = {}) {
+  const targets = [
+    path.join(home, ".claude", "skills", "computer-use"),
+    path.join(home, ".codex", "skills", "computer-use"),
+    path.join(home, ".agents", "skills", "computer-use"),
+  ];
+  const removed = [];
+  for (const target of targets) {
+    try {
+      const stat = fs.lstatSync(target);
+      if (stat.isSymbolicLink() || stat.isFile()) {
+        fs.unlinkSync(target);
+        removed.push(target);
+      } else if (stat.isDirectory()) {
+        fs.rmSync(target, { recursive: true, force: true });
+        removed.push(target);
+      }
+    } catch {}
+  }
+  if (!quiet) {
+    if (removed.length === 0) {
+      console.log("✓ No installed skill links found");
+    } else {
+      for (const dest of removed) {
+        console.log(`✓ Removed skill -> ${dest}`);
+      }
+    }
+  }
+  return removed;
 }
 
 function replaceSymlink(target, linkPath) {
@@ -491,4 +592,5 @@ function replaceSymlink(target, linkPath) {
     }
   } catch {}
   fs.symlinkSync(target, linkPath);
+  maybeFixSudoOwner(linkPath);
 }

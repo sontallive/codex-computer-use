@@ -4,7 +4,7 @@
 
 ## 核心特点
 
-- **极简接入，全面复用现有生态**：零第三方 npm 依赖（`dependencies: {}`），装一个 npm 包 + 标准 `SKILL.md` 即可在所有支持 Bash / Skills 的 Agent 中工作，零常驻 MCP Schema 上下文负担。
+- **极简接入，一条命令装完**：零第三方 npm 依赖（`dependencies: {}`），全局安装一个 npm 包（`npm i -g codex-computer-use`），同时自动装好 `ccu` 命令并把内置的 `SKILL.md` 挂载到本地各主流 Agent（`~/.agents/skills`、`~/.claude/skills`、`~/.codex/skills`），零常驻 MCP Schema 上下文负担。
 - **应用窗口级无障碍差分与独立截图**：直接复用 Codex App 原生 `SkyComputerUseService`，支持后台唤醒目标应用、增量返回 AX 无障碍树 Diff（大幅省 Token）、独立截取目标应用窗口（不受多显示器坐标漂移干扰）、`text/md/html` 富粘贴并自动恢复原剪贴板。
 - **无感后台热会话**：首次执行 `ccu` 命令自动按需唤醒本地轻量会话（单次操作仅 **~145ms**，跨命令保留 AX Diff 上下文），空闲 20 秒自动收起顶部 HUD 状态条，空闲 5 分钟自动退出不留僵尸进程。
 - **原生安全闭环**：首次操控未授权应用时自动弹出 macOS 原生确认弹窗（`拒绝 / 本次允许 / 始终允许`），默认保护钥匙串与密码管理器等高敏应用。
@@ -16,19 +16,17 @@
 
 ## 快速安装
 
+只需要装**一个** npm 包（`postinstall` 会自动把内置的 `computer-use` Skill 软链到 `~/.agents/skills`、`~/.claude/skills`、`~/.codex/skills`）：
+
 ```bash
-# 1. 全局安装 CLI（提供 `ccu` 与 `codex-computer-use` 命令）
+# 本地仓库安装（发布到 npm 后直接：npm install -g codex-computer-use）
 npm install -g /Users/sontal/code/codex-computer-use
-# （发布到 npm / GitHub 后可直接：npm install -g codex-computer-use）
 
-# 2. 安装 Agent Skill 到本地各主流 Agent（~/.agents/skills、~/.claude/skills、~/.codex/skills）
-ccu skill
-# 或使用社区通用 skills CLI 安装到 40+ Agent：
-# npx skills add <owner>/codex-computer-use
-
-# 3. 环境与连通性自检
+# 可选：环境与连通性自检
 ccu doctor
 ```
+
+> 补充：如果你不想全局安装，也可以走纯 Skill 生态命令 `npx skills add <owner>/codex-computer-use`（未装全局 CLI 时会自动回退通过 `npx -y codex-computer-use` 调用）；若安装时加了 `--ignore-scripts`，可随时用 `ccu skill` 手动修复软链，或用 `ccu skill remove` 清理软链。
 
 ## 常用命令速览
 
