@@ -1,13 +1,15 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { promisify } from "node:util";
 import { ApprovalManager } from "./approval.mjs";
 import { assertRuntimeReady, discoverRuntime } from "./discovery.mjs";
 import { formatSkyError, isRecoverableBridgeStartupError } from "./errors.mjs";
 import { normalizeKeyChord } from "./keymap.mjs";
 
+const execFileAsync = promisify(execFile);
 const MAX_CACHED_SCREENSHOTS = 30;
 
 const SELECT_MODE_MAP = {
@@ -117,7 +119,7 @@ export class SkyBridge {
     child.once("error", onExit);
 
     await this._rpc("initialize", {
-      protocolVersion: "2025-06-18",
+      protocolVersion: "2025-11-25",
       capabilities: { elicitation: {} },
       clientInfo: { name: "codex-computer-use", version: "0.1.0" },
     });
@@ -131,6 +133,18 @@ export class SkyBridge {
       try {
         c.kill("SIGKILL");
       } catch {}
+    }
+  }
+
+  async _resetStuckSkyService() {
+    this._killChildNow();
+    this.sessionId = crypto.randomUUID();
+    this.activeTurnId = null;
+    try {
+      await execFileAsync("/usr/bin/killall", ["SkyComputerUseService"], { timeout: 3000 });
+      await new Promise((r) => setTimeout(r, 250));
+    } catch {
+      // Ignore if already exited
     }
   }
 
@@ -169,11 +183,11 @@ export class SkyBridge {
   }
 
   async _evalSky(title, bodyCode, argsObj = {}, allowRetry = true) {
+    const callT0 = performance.now();
     try {
       await this.ensureStarted();
-      if (!this.activeTurnId) {
-        this.activeTurnId = `turn-${++this.turnCounter}`;
-      }
+      const turnId = crypto.randomUUID();
+      this.activeTurnId = turnId;
 
       const wrappedCode = `{
         const __sky = (globalThis.__ccuSky ??= (await import("@oai/sky")).sky);
@@ -184,6 +198,15 @@ export class SkyBridge {
       const res = await this._rpc("tools/call", {
         name: "js",
         arguments: { title, code: wrappedCode },
+        _meta: {
+          callId: crypto.randomUUID(),
+          "x-codex-turn-metadata": {
+            session_id: this.sessionId,
+            thread_id: this.sessionId,
+            turn_id: turnId,
+            turn_started_at_unix_ms: Date.now(),
+          },
+        },
       });
 
       if (res?.isError) {
@@ -209,6 +232,23 @@ export class SkyBridge {
 
       return { data, imageBlocks };
     } catch (err) {
+      const elapsedMs = performance.now() - callT0;
+      const errMsg = err?.message || String(err);
+
+      if (
+        errMsg.includes("explicitly stopped by the user for this turn") ||
+        errMsg.includes("-10012")
+      ) {
+        // Clear latched service stop state so subsequent turns work cleanly
+        await this._resetStuckSkyService();
+        if (allowRetry && elapsedMs < 450) {
+          // Instantaneous rejection (<450ms) on a brand-new turn means SkyComputerUseService
+          // was still holding a stale stop flag from an earlier turn; retry once cleanly.
+          return this._evalSky(title, bodyCode, argsObj, false);
+        }
+        throw err;
+      }
+
       if (isRecoverableBridgeStartupError(err)) {
         // `@oai/sky` caches client creation in a module-level promise without `.catch()`;
         // killing `node_repl` ensures a transient startup glitch never poisons future calls.
@@ -230,7 +270,7 @@ export class SkyBridge {
     if (!query) throw new Error("App name or bundle ID is required.");
     if (query.includes(".")) return query; // Already looks like a bundle ID or .app path
 
-    const apps = this.appCache || (await this.listApps());
+    const apps = this.appCache || (await this.listApps({ keepTurnOpen: true }));
     const lower = query.toLowerCase();
 
     const exact = apps.filter(
@@ -288,7 +328,7 @@ export class SkyBridge {
     };
   }
 
-  async listApps() {
+  async listApps({ keepTurnOpen = false } = {}) {
     const { data } = await this._evalSky(
       "List macOS apps",
       `
@@ -297,6 +337,9 @@ export class SkyBridge {
       `,
     );
     this.appCache = data.apps || [];
+    if (!keepTurnOpen) {
+      await this.turnEnded();
+    }
     return this.appCache;
   }
 

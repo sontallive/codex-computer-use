@@ -60,13 +60,11 @@ View the `.png` path with your file/image reader, then act using window-screensh
 ccu do com.apple.Safari "click 640,320" --stop
 ```
 
-## Common macOS Bundle IDs (Skip `ccu apps` When Known)
+## App Targeting (Skip `ccu apps`!)
 
-- Calculator: `com.apple.calculator` | Notes: `com.apple.Notes` | Reminders: `com.apple.reminders`
-- Safari: `com.apple.Safari` | Chrome: `com.google.Chrome` | Finder: `com.apple.finder`
-- Mail: `com.apple.mail` | Calendar: `com.apple.iCal` | Preview: `com.apple.Preview`
-- TextEdit: `com.apple.TextEdit` | System Settings: `com.apple.systempreferences`
-- Unknown app? Run `ccu apps` (or `ccu apps --running`) once to check its bundle ID.
+- **Pass the app's name or bundle ID directly** (e.g. `ccu state "Clash Verge"`, `ccu state com.apple.Safari`). `ccu` automatically resolves display names (case-insensitive) to exact bundle IDs—do **not** waste an extra turn running `ccu apps` first unless resolution reports no match or ambiguity.
+- Common bundle IDs: Calculator `com.apple.calculator` | Notes `com.apple.Notes` | Reminders `com.apple.reminders` | Safari `com.apple.Safari` | Chrome `com.google.Chrome` | Finder `com.apple.finder` | Mail `com.apple.mail` | Calendar `com.apple.iCal` | Preview `com.apple.Preview` | TextEdit `com.apple.TextEdit` | System Settings `com.apple.systempreferences`.
+- **AX-first (omit `--shot` initially)**: Even Electron/Tauri/WebView apps expose full AX trees on macOS. Run `ccu state <app>` without `--shot` first; add `--shot` only if controls are missing from the AX tree.
 
 ## Command & `ccu do` Step Reference
 

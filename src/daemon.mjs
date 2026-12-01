@@ -8,7 +8,7 @@ import { assertRuntimeReady, discoverRuntime } from "./discovery.mjs";
 import { SandboxRestrictionError, isRecoverableBridgeStartupError } from "./errors.mjs";
 import { SkyBridge } from "./sky-bridge.mjs";
 
-const TURN_IDLE_MS = Number(process.env.CCU_TURN_IDLE_MS || 10_000);
+const TURN_IDLE_MS = Number(process.env.CCU_TURN_IDLE_MS || 3_000);
 const DAEMON_IDLE_MS = Number(process.env.CCU_DAEMON_IDLE_MS || 300_000);
 
 /**
