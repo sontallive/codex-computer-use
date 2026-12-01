@@ -1,35 +1,31 @@
 # codex-computer-use
 
-基于 **Codex App** 向 **Codex CLI** 提供的 Computer Use 接口，构建一个面向通用 AI Agent（如 Claude Code、Antigravity / Gemini、Cursor、OpenCode 等）复用的 Computer Use 插件 / 桥接层。
+基于 **Codex Desktop / ChatGPT.app** 底层提供的 macOS Computer Use 运行时（`node_repl` + `@oai/sky` + `SkyComputerUseService`），构建一个面向任意 AI Agent（Claude Code、Antigravity、Gemini CLI、Cursor、Windsurf、Cline、OpenCode 等）开箱即用的 **高易用、全完备 Computer Use 桥接插件**。
 
-## 当前阶段
+## 当前进展
 
-项目处于 **阶段 0：接口逆向与形态调研（Research & Prototyping）**。
+已完成 **阶段 0：全链路接口逆向、实测验证与架构设计**：
 
-最终交付形态将在完成接口与生态兼容性调研后确定，候选方案包括：
-- **Agent Skill**（基于轻量 CLI / 脚本封装 + `SKILL.md` 指令规范）
-- **MCP Server**（标准 Model Context Protocol 工具服务）
-- **Hybrid（MCP + Skill）**（底层 MCP / CLI 维持会话与调用，上层 Skill 提供操作策略与坐标/截图最佳实践）
-- 其他原生插件或协议适配形态
+- **接口调研报告**：[docs/research/01-codex-computer-use-architecture.md](./docs/research/01-codex-computer-use-architecture.md)
+  - 完整拆解四层架构、签名边界（Team ID `2DC432GLL2`）、IPC 协议（`CodexComputerUseIPC-5`）、11+2 项原生能力与 21 种错误码；
+  - 定位外部 Agent 直接复用 `.mcp.json` 失败的五大痛点（`elicitation/create` 审批死锁、App Group 截图 TCC 隔离、21 KB 提示词污染、HUD 未回收、路径硬编码）。
+- **架构决策记录（ADR-0001）**：[docs/adr/0001-hybrid-mcp-cli-skill-architecture.md](./docs/adr/0001-hybrid-mcp-cli-skill-architecture.md)
+  - 确定采用 **「Core Bridge + 标准 MCP Server + 常驻会话 CLI + 配套 `SKILL.md` + 一键体检安装器」** 一体化双模架构，兼顾 100% 生态覆盖、~145ms 低延迟、AX 增量差分树保持与原生弹窗兜底审批。
+- **最小实测原型**：[prototypes/probe-sky-mcp.mjs](./prototypes/probe-sky-mcp.mjs)
+  - 验证通过官方签名 `node_repl` 纯净加载 `@oai/sky`，冷启动+调用全链路 ~304ms，单次 IPC 仅 ~145ms。
 
 ## 目录结构
 
 ```text
 codex-computer-use/
-├── AGENTS.md                         # 面向协作编码 Agent 的项目上下文与参考路径
-├── README.md                         # 项目说明
+├── AGENTS.md                                            # 面向协作编码 Agent 的项目上下文与参考路径
+├── README.md                                            # 项目说明
 ├── docs/
-│   ├── adr/                          # 架构决策记录（确定交付形态与协议栈后归档）
+│   ├── adr/
+│   │   └── 0001-hybrid-mcp-cli-skill-architecture.md    # 交付形态与系统架构决策（易用性 + 完备性设计）
 │   └── research/
-│       └── 00-research-plan.md       # 调研大纲与本地参考入口
-└── prototypes/                       # 接口连通性验证与最小原型实验目录
+│       ├── 00-research-plan.md                          # 调研计划与完成状态
+│       └── 01-codex-computer-use-architecture.md        # 底层机制深度逆向与实测报告
+└── prototypes/
+    └── probe-sky-mcp.mjs                                # 可直接运行的连通性与延迟验证脚本
 ```
-
-## 本地关联研究资料
-
-- **官方 Codex 仓库源码**：`/Users/sontal/code/codex`
-- **本地 Codex Bundled Plugins 缓存**：`~/.codex/plugins/cache/openai-bundled/`
-  - `computer-use`
-  - `unified-computer-use`
-  - `codex-app-tools`
-  - `browser`
