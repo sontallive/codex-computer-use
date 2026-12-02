@@ -18,8 +18,17 @@
     "bin/",
     "src/",
     "skills/",
+    "LICENSE",
     "README.md"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sontallive/codex-computer-use.git"
+  },
+  "homepage": "https://github.com/sontallive/codex-computer-use#readme",
+  "bugs": {
+    "url": "https://github.com/sontallive/codex-computer-use/issues"
+  },
   "scripts": {
     "postinstall": "node ./bin/ccu.mjs __postinstall",
     "test": "node --test test/*.test.mjs"

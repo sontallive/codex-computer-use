@@ -8,7 +8,7 @@ Codex App 在本地运行时向 Codex CLI 提供了现成的 Computer Use 能力
 
 详细结论见：
 - 逆向与实测报告：[01-codex-computer-use-architecture.md](./01-codex-computer-use-architecture.md)
-- 架构决策记录：[ADR-0001: Core Bridge + MCP Server + Stateful CLI + Agent Skill](../adr/0001-hybrid-mcp-cli-skill-architecture.md)
+- 架构决策记录：[ADR-0001: 采用极简「零依赖 npm CLI + 标准 Agent Skill」生态原生架构](../adr/0001-npm-cli-and-skill-architecture.md)
 - 连通性实测原型：[prototypes/probe-sky-mcp.mjs](../../prototypes/probe-sky-mcp.mjs)
 
 ### 2.1 Codex App ↔ Codex CLI 接口机制

@@ -15,9 +15,9 @@
 
 When researching how Codex App exposes Computer Use to Codex CLI, inspect these local sources (read-only):
 
-1. **Official OpenAI Codex Repo**: `/Users/sontal/code/codex`
+1. **Official OpenAI Codex Repo**: `../codex` (`https://github.com/openai/codex`)
    - Focus on `codex-rs/` (MCP client/server wiring, app-server protocol, plugin loader, computer-use tool definitions, image/screenshot handling).
-2. **Local Codex Bundled Plugins**: `/Users/sontal/.codex/plugins/cache/openai-bundled/`
+2. **Local Codex Bundled Plugins**: `~/.codex/plugins/cache/openai-bundled/`
    - `unified-computer-use/` (`.mcp.json`, `.codex-plugin/plugin.json`, helper scripts)
    - `computer-use/` (`skills/`, `.codex-plugin/plugin.json`)
    - `codex-app-tools/` (`server.mjs`, `scripts/launch_codex_app_tools_mcp`, `.mcp.json`)

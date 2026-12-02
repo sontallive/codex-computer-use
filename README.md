@@ -19,14 +19,17 @@
 只需要装**一个** npm 包（`postinstall` 会自动把内置的 `computer-use` Skill 软链到 `~/.agents/skills`、`~/.claude/skills`、`~/.codex/skills`）：
 
 ```bash
-# 本地仓库安装（发布到 npm 后直接：npm install -g codex-computer-use）
-npm install -g /Users/sontal/code/codex-computer-use
+# 直接从 GitHub 一条命令全局安装（若后续发布到 npm 也可直接 npm i -g codex-computer-use）
+npm install -g github:sontallive/codex-computer-use
+
+# 或在本地克隆仓库中安装：
+# npm install -g .
 
 # 可选：环境与连通性自检
 ccu doctor
 ```
 
-> 补充：如果你不想全局安装，也可以走纯 Skill 生态命令 `npx skills add <owner>/codex-computer-use`（未装全局 CLI 时会自动回退通过 `npx -y codex-computer-use` 调用）；若安装时加了 `--ignore-scripts`，可随时用 `ccu skill` 手动修复软链，或用 `ccu skill remove` 清理软链。
+> 补充：如果你不想全局安装，也可以走纯 Skill 生态命令 `npx skills add sontallive/codex-computer-use`；若安装时加了 `--ignore-scripts`，可随时用 `ccu skill` 手动修复软链，或用 `ccu skill remove` 清理软链。
 
 ## 常用命令速览
 

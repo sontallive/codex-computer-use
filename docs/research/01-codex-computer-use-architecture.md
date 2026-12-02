@@ -7,7 +7,7 @@
 
 ## 1. 四层技术栈全景解析
 
-通过对 `/Users/sontal/code/codex`（`codex-rs`）、`~/.codex/plugins/cache/openai-bundled/` 以及 `/Applications/ChatGPT.app/Contents/Resources/cua_node/` 的静态分析与实测，完整链路如下：
+通过对 `openai/codex`（`codex-rs`）、`~/.codex/plugins/cache/openai-bundled/` 以及 `/Applications/ChatGPT.app/Contents/Resources/cua_node/` 的静态分析与实测，完整链路如下：
 
 ```mermaid
 flowchart LR
@@ -138,4 +138,4 @@ flowchart LR
   - 冷启动 `node_repl` + MCP `initialize` + `@oai/sky` 动态加载 + `SkyComputerUseService` 通信获取本机 16 个应用列表 + `turn_ended` 清理，**全链路仅 304ms**（其中纯 IPC 调用耗时 **145ms**）。
   - 通过设置 `NODE_REPL_JS_BANNER=""` 直接调用 `@oai/sky`，返回内容块数量为 `1`，**彻底消除了 21 KB 无关提示词污染**。
 
-下一步关于插件最终形态（MCP vs Skill vs CLI）的权衡与系统架构设计，详见 [ADR-0001: 采用 Core Bridge + MCP Server + Stateful CLI + Agent Skill 一体化双模架构](../adr/0001-hybrid-mcp-cli-skill-architecture.md)。
+下一步关于插件最终形态的权衡与系统架构设计，详见 [ADR-0001: 采用极简「零依赖 npm CLI + 标准 Agent Skill」生态原生架构](../adr/0001-npm-cli-and-skill-architecture.md)。
