@@ -1,7 +1,7 @@
 {
   "name": "codex-computer-use",
   "version": "0.1.0",
-  "description": "Lightweight macOS Computer Use CLI and Agent Skill powered by Codex / ChatGPT Desktop's native Sky runtime",
+  "description": "Native macOS Computer Use CLI and Agent Skill for Codex CLI, Claude Code, Cursor & AI agents — fast AX accessibility tree diffs, window screenshots & GUI automation via Codex / ChatGPT Desktop",
   "license": "MIT",
   "type": "module",
   "os": [
@@ -19,7 +19,8 @@
     "src/",
     "skills/",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "README.zh-CN.md"
   ],
   "repository": {
     "type": "git",
@@ -35,12 +36,29 @@
   },
   "keywords": [
     "computer-use",
+    "cua",
     "macos",
     "codex",
+    "codex-cli",
+    "openai-codex",
+    "chatgpt",
+    "claude-code",
+    "claude-skills",
+    "cursor",
+    "gemini-cli",
+    "opencode",
+    "antigravity",
     "agent-skills",
+    "agent-skill",
+    "ai-agent",
+    "ai-agents",
+    "gui-automation",
+    "desktop-automation",
+    "macos-automation",
     "accessibility",
-    "automation",
-    "ai-agent"
+    "accessibility-tree",
+    "window-screenshot",
+    "applescript-alternative"
   ],
   "dependencies": {}
 }

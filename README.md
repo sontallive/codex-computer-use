@@ -1,62 +1,158 @@
 # codex-computer-use (`ccu`)
 
-基于 macOS **ChatGPT / Codex Desktop** 内置的原生 Computer Use 引擎（`node_repl` + `@oai/sky` + `SkyComputerUseService`），封装的**零依赖 npm CLI + 标准 Agent Skill**，让 Claude Code、Antigravity、Cursor、Gemini CLI、OpenCode 等任意 AI Agent 开箱即用高质量的 macOS 桌面操控能力。
+**Native macOS Computer Use CLI & Agent Skill for Codex CLI, Claude Code, Cursor, and AI Coding Agents**
 
-## 核心特点
+![Platform](https://img.shields.io/badge/platform-macOS%2014.4%2B-000000?logo=apple&logoColor=white)
+![Node.js](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
+![Dependencies](https://img.shields.io/badge/dependencies-0-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
 
-- **极简接入，一条命令装完**：零第三方 npm 依赖（`dependencies: {}`），全局安装一个 npm 包（`npm i -g codex-computer-use`），同时自动装好 `ccu` 命令并把内置的 `SKILL.md` 挂载到本地各主流 Agent（`~/.agents/skills`、`~/.claude/skills`、`~/.codex/skills`），零常驻 MCP Schema 上下文负担。
-- **应用窗口级无障碍差分与独立截图**：直接复用 Codex App 原生 `SkyComputerUseService`，支持后台唤醒目标应用、增量返回 AX 无障碍树 Diff（大幅省 Token）、独立截取目标应用窗口（不受多显示器坐标漂移干扰）、`text/md/html` 富粘贴并自动恢复原剪贴板。
-- **无感后台热会话**：首次执行 `ccu` 命令自动按需唤醒本地轻量会话（单次操作仅 **~145ms**，跨命令保留 AX Diff 上下文），空闲 20 秒自动收起顶部 HUD 状态条，空闲 5 分钟自动退出不留僵尸进程。
-- **零冗余二次弹窗 + 高敏保护**：直接复用宿主 Agent 自身的工具调用确认机制，不再用 `osascript` 二次弹窗打断流程；底层默认拦截钥匙串与密码管理器（1Password / Bitwarden / 系统密码等），并支持 `ccu deny <bundleId>` 自定义黑名单。
+English | [简体中文](./README.zh-CN.md)
 
-## 前置条件
+`codex-computer-use` (`ccu`) exposes the native **macOS Computer Use** engine bundled in **OpenAI ChatGPT Desktop / Codex Desktop** (`SkyComputerUseService` + `@oai/sky` + signed `node_repl`) as a **zero-dependency npm CLI and standard Agent Skill**. It brings fast (`~145ms`), app-scoped macOS GUI automation, Accessibility (AX) tree diffs, and isolated window screenshots to **Codex CLI**, **Claude Code**, **Cursor**, **Antigravity**, **Gemini CLI**, **OpenCode**, and any shell-capable AI agent.
 
-- macOS 14.4+（Apple Silicon / Intel）
-- 已安装官方 **ChatGPT Desktop**（`/Applications/ChatGPT.app`，并在系统设置中授予 `Codex Computer Use` 辅助功能与录屏权限）
+## Key Highlights
 
-## 快速安装
+- **One-Command Install (`CLI + Agent Skill`)**: Zero third-party npm dependencies (`dependencies: {}`). Global install sets up the `ccu` binary and automatically symlinks `skills/computer-use/SKILL.md` into `~/.agents/skills`, `~/.claude/skills`, and `~/.codex/skills` (~50 idle tokens instead of thousands of always-on MCP schema tokens).
+- **App-Scoped AX Tree Diffs & Independent Window Screenshots**: Powered by `SkyComputerUseService` (`Appshot` + Accessibility engine)—launches background apps on demand, returns incremental AX tree diffs (`~` changed, `+` added) to cut token usage, captures isolated target-window PNGs without multi-monitor coordinate drift, and supports `text`/`md`/`html` rich paste with automatic clipboard restoration.
+- **~145ms Transparent Warm Session**: The first `ccu` command spawns an on-demand local Unix socket daemon (`~/.codex-computer-use/daemon.sock`) that preserves cross-command AX diff state, auto-dismisses the macOS top HUD banner after 3s idle (or immediately with `--stop`), and auto-exits after 5 minutes idle with no zombie processes.
+- **Zero Redundant Popups + Built-in Credential Guardrails**: Relies on the host agent's native tool confirmation (eliminating double `osascript` approval popups), blocks Keychain Access, Apple Passwords, 1Password, and Bitwarden by default, supports custom `ccu allow` / `ccu deny` rules, and honors instant `Esc` hardware takeover (`userStoppedSession -10012`).
 
-只需要装**一个** npm 包（`postinstall` 会自动把内置的 `computer-use` Skill 软链到 `~/.agents/skills`、`~/.claude/skills`、`~/.codex/skills`）：
+## Why `codex-computer-use`?
+
+| Capability | `codex-computer-use` (`ccu`) | Full-Screen Vision / `CGEvent` Clickers | Raw AppleScript / `osascript` | Heavyweight Computer-Use MCP Servers |
+| :--- | :--- | :--- | :--- | :--- |
+| **Window Targeting & Multi-Monitor Safety** | App-scoped (`Appshot` + AX) per window; zero coordinate drift across displays | Full-screen coordinates; fragile with overlapping windows or Retina scaling | App scripting varies widely; brittle UI scripting across Electron/Web apps | Often couples proprietary turn metadata or full-screen capture |
+| **Idle Context Overhead** | **~50 tokens** (Agent Skill progressive disclosure) | Low if CLI, high if tool schema attached | Low, but requires trial-and-error scripting | **2,000–5,500+ tokens** of always-loaded schemas & instructions |
+| **Per-Step Token Cost** | Incremental AX tree diffs first; `--shot` only when needed | Sends large screenshots on every step | Text-only but high retry cost on dynamic UIs | Often mixes raw JS eval or full trees every turn |
+| **Action Latency & Batching** | **~145ms** warm IPC + single-turn `ccu do` multi-step batching | High screenshot + VLM round-trip per click | Subprocess startup per script | Extra MCP framing + `elicitation/create` compatibility issues |
+| **Rich Input & Clipboard Preservation** | `text` / `md` / `html` paste with auto clipboard restore + direct AX `set` | Usually keystrokes only; IME issues with CJK | Overwrites user clipboard unless manually saved | Varies; often lacks rich HTML/Markdown paste |
+| **Credential & Takeover Safety** | Blocks password managers by default + `ccu deny` + `Esc` instant abort | Often unrestricted global input | Prompting gaps or `osascript` popup fatigue | `elicitation/create` unsupported by many non-Codex hosts |
+
+## Compatible AI Agents
+
+Because `ccu` ships as both a standalone CLI and a standard `SKILL.md` (`Agent Skills` specification), it works out of the box across:
+
+- **OpenAI Codex CLI** (`~/.codex/skills/computer-use`)
+- **Claude Code** (`~/.claude/skills/computer-use`)
+- **`~/.agents/skills`-compatible agents & `npx skills` ecosystem**: **Cursor**, **Antigravity (`agy`)**, **Windsurf**, **Gemini CLI**, **OpenCode**, **Cline**, **Roo Code**, and custom shell-capable agents.
+
+## Prerequisites
+
+- **macOS 14.4+** (Apple Silicon or Intel)
+- **ChatGPT Desktop** (`/Applications/ChatGPT.app`) or **Codex Desktop** (`/Applications/Codex.app`), with **Codex Computer Use** granted **Accessibility** and **Screen Recording** permissions in *System Settings → Privacy & Security*
+- **Node.js >= 20**
+
+## Quick Installation
+
+Install globally in one command (`postinstall` automatically symlinks the bundled `computer-use` Skill into `~/.agents/skills`, `~/.claude/skills`, and `~/.codex/skills`):
 
 ```bash
-# 直接从 GitHub 一条命令全局安装（若后续发布到 npm 也可直接 npm i -g codex-computer-use）
+# Install globally directly from GitHub
 npm install -g github:sontallive/codex-computer-use
 
-# 或在本地克隆仓库中安装：
-# npm install -g .
+# (Once published to npmjs.org, you can also run: npm install -g codex-computer-use)
 
-# 可选：环境与连通性自检
+# Verify runtime discovery, TCC permissions, and Sky IPC connectivity
 ccu doctor
 ```
 
-> 补充：如果你不想全局安装，也可以走纯 Skill 生态命令 `npx skills add sontallive/codex-computer-use`；若安装时加了 `--ignore-scripts`，可随时用 `ccu skill` 手动修复软链，或用 `ccu skill remove` 清理软链。
-
-## 常用命令速览
+Alternative install & Skill management options:
 
 ```bash
-# 推荐主流程：单次调用批量执行多步 + 自动返回最新 AX 状态 + 结束收起 HUD（对标 Codex 原生体验）
+# Install only the Agent Skill via the skills CLI
+npx skills add sontallive/codex-computer-use
+
+# Or install globally from a local git clone
+npm install -g .
+
+# Repair or remove local Agent Skill symlinks manually (e.g., if --ignore-scripts was used)
+ccu skill install
+ccu skill remove
+```
+
+## Quick Usage & CLI Reference
+
+### Single-Turn Multi-Step Batching (`ccu do` — Recommended)
+
+`ccu do` runs multiple GUI actions in a single IPC round-trip, waits briefly for UI transitions, returns the resulting AX tree diff, and dismisses the HUD when `--stop` is passed:
+
+```bash
+# Launch Calculator, switch to Scientific mode, paste an expression, evaluate, and dismiss HUD
 ccu do com.apple.calculator \
   "key cmd+2" \
   "paste (sin(30)^2 + cos(30)^2) * (10! / 7!) + sqrt(625) * 2^8" \
   "key Return" \
   --stop
 
-# 状态观测与单步子命令（所有动作子命令均支持 -s/--state、--shot、--stop）
-ccu doctor                                    # 检查运行时、权限与底层服务状态
-ccu apps --running                            # 查看运行中的可操控应用及 bundleId
-ccu state com.apple.Notes                     # 获取应用无障碍树（首次全量，后续默认增量 Diff）
-ccu state com.apple.Safari --shot             # 同时导出应用窗口独立截图（输出可读 PNG 路径与像素宽高）
+# Inspect Safari AX indices, then batch-click, fill URL, and navigate in one command
+ccu state com.apple.Safari
 ccu do com.apple.Safari "click 42" "set 42 https://openai.com" "key Return" --stop
-ccu paste com.apple.Notes "内容" --format md -s --stop # 粘贴 text/md/html 并自动恢复原剪贴板
-ccu scroll com.apple.Safari down 2 -s         # 向下滚动 2 页并立即返回最新 AX Diff
-ccu drag com.apple.Safari 100,200 400,200 -s  # 窗口内坐标拖拽并返回最新状态
-ccu action com.apple.Safari 42 "Show Menu" -s # 触发元素暴露的次级无障碍动作
-ccu stop                                      # 手动收起屏幕顶部 HUD 提示条（--kill 关闭后台热会话）
-ccu allow com.apple.Safari                    # 预先将指定应用加入持久允许名单
 ```
 
-## 文档与调研归档
+### Common Subcommands
 
-- [深度逆向与实测报告](./docs/research/01-codex-computer-use-architecture.md)
-- [ADR-0001: 零依赖 npm CLI + 标准 Agent Skill 架构决策](./docs/adr/0001-npm-cli-and-skill-architecture.md)
-- [Agent Skill 定义 (`skills/computer-use/SKILL.md`)](./skills/computer-use/SKILL.md)
+All single-action commands also accept `-s`/`--state`, `--shot` (capture app window PNG), and `--stop` (dismiss HUD immediately):
+
+```bash
+ccu doctor                                             # Check runtime, permissions, and Sky service health
+ccu apps --running                                     # List running controllable macOS apps & bundle IDs
+ccu state com.apple.Notes                              # Observe AX tree (full on 1st call, incremental diff after)
+ccu state com.apple.Safari --shot                      # Capture isolated app-window PNG (outputs path + pixel size)
+ccu paste com.apple.Notes "Summary" --format md -s --stop # Paste text/md/html and auto-restore clipboard
+ccu scroll com.apple.Safari down 2 -s                  # Scroll down 2 pages and return updated AX diff
+ccu drag com.apple.Safari 100,200 400,200 -s           # Drag between window-relative coordinates
+ccu action com.apple.Safari 42 "Show Menu" -s          # Invoke secondary AX action on element 42
+ccu stop                                               # Dismiss top HUD banner (--kill exits background daemon)
+ccu allow com.apple.Safari                             # Pre-authorize an app bundle ID
+ccu deny com.apple.Passwords                           # Explicitly block an app bundle ID
+```
+
+For multiline, CJK, or rich HTML/Markdown content, pipe via `stdin`:
+
+```bash
+cat <<'EOF' | ccu do com.apple.Notes "key cmd+n" "paste --stdin --format html" --stop
+<h2>Summary</h2><ul><li>Item 1</li><li>Item 2</li></ul>
+EOF
+```
+
+## How It Works
+
+```text
+AI Agent (Codex CLI / Claude Code / Cursor / Antigravity / Gemini CLI)
+  │  reads skills/computer-use/SKILL.md (~50 idle tokens)
+  ▼
+ccu CLI (bin/ccu.mjs — zero-dependency Node.js >= 20)
+  │  Unix socket IPC (~145ms warm latency, preserves AX diffs)
+  ▼
+Warm Daemon (src/daemon.mjs — launched on OpenAI-signed cua_node/bin/node)
+  │  loads @oai/sky directly (avoids @oai/cua's ~21KB prompt injection)
+  ▼
+Signed node_repl (TeamID: 2DC432GLL2, NODE_REPL_LAZY_TRUSTED_WORKER=0)
+  │  App Group Unix Socket (CodexComputerUseIPC-5)
+  ▼
+Codex Computer Use.app / SkyComputerUseService
+  └─ Window-scoped Appshot PNGs + AX Tree Diff + Input Injection + HUD
+```
+
+- [Architecture Research & Reverse-Engineering Report](./docs/research/01-codex-computer-use-architecture.md)
+- [ADR-0001: Zero-Dependency npm CLI + Standard Agent Skill Architecture](./docs/adr/0001-npm-cli-and-skill-architecture.md)
+- [Agent Skill Definition (`skills/computer-use/SKILL.md`)](./skills/computer-use/SKILL.md)
+
+## FAQ
+
+### Does this require an OpenAI API key or consume API credits?
+No. All GUI observation and actions execute **100% locally** through the `Codex Computer Use.app` (`SkyComputerUseService`) runtime bundled with **ChatGPT Desktop** or **Codex Desktop** on your Mac.
+
+### Why build a CLI + Agent Skill instead of an MCP Server?
+MCP servers keep large tool schemas in context on every turn, and most non-Codex MCP hosts do not implement MCP `elicitation/create` (which `@oai/sky` emits per app). Wrapping `node_repl` + `@oai/sky` in a thin CLI + `SKILL.md` keeps idle context to ~50 tokens, avoids `@oai/cua`'s ~5,500-token model-specific prompt injection, works uniformly across every shell-capable AI agent, and writes window screenshots directly to PNG files for native multimodal readers.
+
+### Does ChatGPT Desktop or Codex Desktop need to stay open in the foreground?
+No. As long as the app is installed and **Codex Computer Use** has Accessibility and Screen Recording permissions, the signed `node_repl` bridge wakes `Codex Computer Use.app` in the background on demand—even when the ChatGPT or Codex window is closed.
+
+### How are password managers and sensitive apps protected?
+`ApprovalManager` blocks `com.apple.keychainaccess`, `com.apple.Passwords`, `com.1password.1password`, `com.agilebits.onepassword7`, and `com.bitwarden.desktop` by default. You can add or override rules anytime with `ccu deny <bundleId>` / `ccu allow <bundleId>`, and pressing `Esc` immediately aborts the active session (`-10012`).
+
+## License
+
+[MIT](./LICENSE)
